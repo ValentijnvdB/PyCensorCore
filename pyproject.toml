@@ -1,0 +1,43 @@
+[build-system]
+requires = ["scikit-build-core>=0.9", "pybind11>=2.12", "onnxruntime-gpu>=1.18"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "censor-core"
+version = "0.1.0"
+description = "GPU-accelerated image and video censoring pipeline"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.21"
+]
+
+[project.optional-dependencies]
+dev = [
+    "mypy",
+    "pyright",
+]
+
+[project.urls]
+Repository = "https://github.com/ValentijnvdB/PyCensorCore"
+Issues = "https://github.com/ValentijnvdB/PyCensorCore/issues"
+
+# ###################################### scikit-build-core ######################################
+[tool.scikit-build]
+cmake.build-type = "Release"
+wheel.packages = ["censor_core"]
+wheel.py-api = "cp310"
+cmake.args = ["-DENABLE_CUDA=ON"]
+
+# ################### CPU-only override (activated when CENSOR_CORE_CUDA=0) ###################
+# Build with: CENSOR_CORE_CUDA=0 pip install .
+# CI sets this env var for the cpu wheel jobs.
+[[tool.scikit-build.overrides]]
+if.env.CENSOR_CORE_CUDA = "0"
+build-system.requires = [
+    "scikit-build-core>=0.9",
+    "pybind11>=2.12",
+    "onnxruntime>=1.18"
+]
+cmake.args = ["-DENABLE_CUDA=OFF"]
