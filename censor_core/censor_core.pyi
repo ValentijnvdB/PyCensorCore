@@ -55,16 +55,6 @@ class CoreConfig:
 
     def __init__(self) -> None: ...
 
-# ── CensorConfig (opaque) ──────────────────────────────────────────────────────
-
-class CensorConfig:
-    """
-    Opaque handle to a loaded censor configuration.
-    Construct via :func:`load_censor_config` or pass a plain ``dict``
-    wherever a config is accepted.
-    """
-    ...
-
 # ── Job ───────────────────────────────────────────────────────────────────────
 
 class Job:
@@ -286,12 +276,13 @@ class ImagePipeline:
 
 # ── Module-level helpers ──────────────────────────────────────────────────────
 
-def load_censor_config(path: str) -> CensorConfig:
+def load_censor_config(path: str) -> dict[str, Any]:
     """
-    Load a censor configuration from *path* (YAML or JSON).
+    Read and validate a censor configuration from *path* (YAML or JSON).
 
-    The returned :class:`CensorConfig` is opaque — pass it as ``job.config``
-    via a ``dict`` instead if you need to inspect or modify values.
+    Returns the configuration as a plain ``dict`` that can be inspected,
+    modified and passed as ``Job(config=...)``. Raises ``RuntimeError`` on an
+    invalid file; unknown keys are reported as warnings on stderr.
     """
     ...
 
@@ -330,8 +321,7 @@ class VideoJob:
     cache_base_dir:
         Root directory for binary frame-cache look-ups and writes.
     config:
-        A plain ``dict`` (converted to ``CensorConfig`` internally) or ``None``
-        to use the pipeline default.
+        A plain ``dict`` (converted to ``CensorConfig`` internally).
     job_id:
         Unique identifier.  Auto-generated (UUID4) when left empty.
     size:

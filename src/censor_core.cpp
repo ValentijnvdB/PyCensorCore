@@ -304,7 +304,11 @@ PYBIND11_MODULE(censor_core, m) {
 
 
     // ------------------------------------ Helpers ------------------------------------
-    m.def("load_censor_config", &loadCensorConfig, py::arg("path"));
+    m.def("load_censor_config", [](const std::string& path) {
+        const json j = readConfigFile(path);
+        censorConfigFromJson(j);  // validate now so errors/warnings point at the file
+        return py::module_::import("json").attr("loads")(j.dump());
+    }, py::arg("path"));
     m.def("wait_any", [](std::vector<std::shared_ptr<JobHandle>> handles) {
         py::gil_scoped_release release;
         return wait_any(handles);

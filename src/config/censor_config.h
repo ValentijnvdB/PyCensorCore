@@ -85,6 +85,9 @@ struct CensorConfig {
 
 // -------------------------------- Public API --------------------------------
 
+/// Read a .yml, .yaml, or .json file into JSON without interpreting it.
+nlohmann::json readConfigFile(const std::string& path);
+
 /// Load from a .yml, .yaml, or .json file path.
 CensorConfig  loadCensorConfig(const std::string& path);
 

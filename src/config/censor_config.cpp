@@ -3,6 +3,7 @@
 #include <yaml-cpp/yaml.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -45,15 +46,59 @@ static json yamlToJson(const YAML::Node& node) {
     }
 }
 
+// -------------------------------------- Unknown-key detection --------------------------------------
+// A misspelled key (e.g. `min_prob` for `min_probability`) used to be ignored
+// silently, leaving the default in effect. Warn and suggest the likely key.
+
+static size_t editDistance(const std::string& a, const std::string& b) {
+    std::vector<size_t> prev(b.size() + 1), cur(b.size() + 1);
+    for (size_t j = 0; j <= b.size(); ++j) prev[j] = j;
+    for (size_t i = 1; i <= a.size(); ++i) {
+        cur[0] = i;
+        for (size_t j = 1; j <= b.size(); ++j)
+            cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] != b[j - 1] ? 1 : 0)});
+        std::swap(prev, cur);
+    }
+    return prev[b.size()];
+}
+
+static void warnUnknownKeys(const json& j, const std::vector<std::string>& known, const std::string& where) {
+    if (!j.is_object()) return;
+    for (const auto& [key, _] : j.items()) {
+        if (std::find(known.begin(), known.end(), key) != known.end()) continue;
+
+        std::string suggestion;
+        size_t best = 3;  // only suggest close matches
+        for (const auto& k : known) {
+            const bool related = k.find(key) != std::string::npos || key.find(k) != std::string::npos;
+            const size_t d = related ? 0 : editDistance(key, k);
+            if (d < best) { best = d; suggestion = k; }
+        }
+        logWarning("Unknown key '" + key + "' in " + where + " is ignored" +
+                   (suggestion.empty() ? "." : " (did you mean '" + suggestion + "'?)."));
+    }
+}
+
+static const std::vector<std::string> ROOT_KEYS = {
+    "features_to_censor", "default_censor_config", "feature_overrides",
+    "merge_overlapping_censor_boxes", "merge_overlapping_borders", "enable_overlays",
+    "force_inverse_censor", "inverse_censor_style", "enable_watermark",
+    "body_conf_threshold", "body_seg_override", "stickers_dir",
+};
+static const std::vector<std::string> CENSOR_BOX_KEYS = {
+    "censor_style", "overlay", "shape", "border", "width_area_safety", "height_area_safety",
+    "time_safety", "min_probability", "inverse", "intersect_human",
+};
+
 // -------------------------------------- Forward declarations --------------------------------------
 
 static cv::Scalar             parseColor(const json& j);
 static Shape                  parseShape(const std::string &s);
-static CensorStyle            parseCensorStyle(const json& j);
-static std::optional<Overlay> parseOverlay(const json& j);
-static std::optional<Border>  parseBorder(const json& j);
-static CensorBox              parseCensorBox(const json& j);
-static CensorBox              mergeCensorBox(const CensorBox& base, const json& overrides);
+static CensorStyle            parseCensorStyle(const json& j, const std::string& where);
+static std::optional<Overlay> parseOverlay(const json& j, const std::string& where);
+static std::optional<Border>  parseBorder(const json& j, const std::string& where);
+static CensorBox              parseCensorBox(const json& j, const std::string& where);
+static CensorBox              mergeCensorBox(const CensorBox& base, const json& overrides, const std::string& where);
 
 // -------------------------------------- Helpers --------------------------------------
 
@@ -103,13 +148,19 @@ static Shape parseShape(const std::string &s) {
     return DEFAULT;
 }
 
-static CensorStyle parseCensorStyle(const json& j) {
+static CensorStyle parseCensorStyle(const json& j, const std::string& where) {
     if (!j.contains("type")) {
         logWarning("Missing censor_style type, defaulting to blur(15).");
         return CsBlur{15};
     }
 
     const auto type = j["type"].get<std::string>();
+    const std::string here = where + " (type '" + type + "')";
+
+    if (type == "blur") warnUnknownKeys(j, {"type", "strength"}, here);
+    if (type == "pixel") warnUnknownKeys(j, {"type", "factor"}, here);
+    if (type == "bar" || type == "debug") warnUnknownKeys(j, {"type", "color"}, here);
+    if (type == "ai_remove") warnUnknownKeys(j, {"type", "comfy_host", "comfy_port", "comfy_workflow"}, here);
 
     if (type == "blur")
         return CsBlur{ j.value("strength", 15) };
@@ -137,13 +188,14 @@ static CensorStyle parseCensorStyle(const json& j) {
     return CsBlur{15};
 }
 
-static std::optional<Overlay> parseOverlay(const json& j) {
+static std::optional<Overlay> parseOverlay(const json& j, const std::string& where) {
     if (j.is_null() || !j.contains("type"))
         return std::nullopt;
 
     const auto type = j["type"].get<std::string>();
 
     if (type == "text") {
+        warnUnknownKeys(j, {"type", "values", "probability", "color", "thickness", "font_scale", "font"}, where);
         OvText ov;
         ov.probability = j.value("probability", 1.0f);
         ov.color       = parseColor(j.value("color", json::array()));
@@ -157,6 +209,7 @@ static std::optional<Overlay> parseOverlay(const json& j) {
     }
 
     if (type == "sticker") {
+        warnUnknownKeys(j, {"type", "probability", "categories"}, where);
         OvSticker ov;
         ov.probability = j.value("probability", 1.0f);
         if (j.contains("categories") && j["categories"].is_array())
@@ -169,23 +222,25 @@ static std::optional<Overlay> parseOverlay(const json& j) {
     return std::nullopt;
 }
 
-static std::optional<Border> parseBorder(const json& j) {
+static std::optional<Border> parseBorder(const json& j, const std::string& where) {
     if (j.is_null()) return std::nullopt;
+    warnUnknownKeys(j, {"color", "thickness"}, where);
     return Border{
         .color     = parseColor(j.value("color", json::array())),
         .thickness = j.value("thickness", 1),
     };
 }
 
-static CensorBox parseCensorBox(const json& j) {
+static CensorBox parseCensorBox(const json& j, const std::string& where) {
     if (!j.contains("censor_style"))
-        throw std::runtime_error("CensorBox is missing required key 'censor_style'.");
+        throw std::runtime_error(where + " is missing required key 'censor_style'.");
+    warnUnknownKeys(j, CENSOR_BOX_KEYS, where);
 
     return CensorBox{
-        .style               = parseCensorStyle(j["censor_style"]),
-        .overlay             = j.contains("overlay") ? parseOverlay(j["overlay"]) : std::nullopt,
+        .style               = parseCensorStyle(j["censor_style"], where + ".censor_style"),
+        .overlay             = j.contains("overlay") ? parseOverlay(j["overlay"], where + ".overlay") : std::nullopt,
         .shape               = parseShape(j.value("shape", "DEFAULT")),
-        .border              = j.contains("border")  ? parseBorder(j["border"])   : std::nullopt,
+        .border              = j.contains("border")  ? parseBorder(j["border"], where + ".border")   : std::nullopt,
         .width_area_safety   = j.value("width_area_safety",  0.0f),
         .height_area_safety  = j.value("height_area_safety", 0.0f),
         .time_safety         = j.value("time_safety",        0.0f),
@@ -195,11 +250,12 @@ static CensorBox parseCensorBox(const json& j) {
     };
 }
 
-static CensorBox mergeCensorBox(const CensorBox& base, const json& overrides) {
+static CensorBox mergeCensorBox(const CensorBox& base, const json& overrides, const std::string& where) {
+    warnUnknownKeys(overrides, CENSOR_BOX_KEYS, where);
     CensorBox out = base;
-    if (overrides.contains("censor_style"))       out.style               = parseCensorStyle(overrides["censor_style"]);
-    if (overrides.contains("overlay"))            out.overlay             = parseOverlay(overrides["overlay"]);
-    if (overrides.contains("border"))             out.border              = parseBorder(overrides["border"]);
+    if (overrides.contains("censor_style"))       out.style               = parseCensorStyle(overrides["censor_style"], where + ".censor_style");
+    if (overrides.contains("overlay"))            out.overlay             = parseOverlay(overrides["overlay"], where + ".overlay");
+    if (overrides.contains("border"))             out.border              = parseBorder(overrides["border"], where + ".border");
     if (overrides.contains("shape"))              out.shape               = parseShape(overrides["shape"].get<std::string>());
     if (overrides.contains("width_area_safety"))  out.width_area_safety   = overrides["width_area_safety"].get<float>();
     if (overrides.contains("height_area_safety")) out.height_area_safety  = overrides["height_area_safety"].get<float>();
@@ -218,20 +274,21 @@ CensorConfig censorConfigFromJson(const json& root) {
     if (!root.contains("features_to_censor"))
         throw std::runtime_error("Missing required key: features_to_censor");
 
-    const CensorBox defaultBox = parseCensorBox(root["default_censor_config"]);
+    warnUnknownKeys(root, ROOT_KEYS, "the censor config");
+    const CensorBox defaultBox = parseCensorBox(root["default_censor_config"], "default_censor_config");
 
     std::map<std::string, CensorBox> featuresToCensor;
     for (const auto& feature : root["features_to_censor"]) {
         const auto name = feature.get<std::string>();
         if (root.contains("feature_overrides") && root["feature_overrides"].contains(name))
-            featuresToCensor[name] = mergeCensorBox(defaultBox, root["feature_overrides"][name]);
+            featuresToCensor[name] = mergeCensorBox(defaultBox, root["feature_overrides"][name], "feature_overrides." + name);
         else
             featuresToCensor[name] = defaultBox;
     }
 
     std::variant<CsBlur, CsPixel, CsBar> inverseCensorStyle = CsBlur{31};
     if (root.contains("inverse_censor_style")) {
-        CensorStyle parsed = parseCensorStyle(root["inverse_censor_style"]);
+        CensorStyle parsed = parseCensorStyle(root["inverse_censor_style"], "inverse_censor_style");
         if      (std::holds_alternative<CsBlur> (parsed)) inverseCensorStyle = std::get<CsBlur> (parsed);
         else if (std::holds_alternative<CsPixel>(parsed)) inverseCensorStyle = std::get<CsPixel>(parsed);
         else if (std::holds_alternative<CsBar>  (parsed)) inverseCensorStyle = std::get<CsBar>  (parsed);
@@ -263,7 +320,7 @@ CensorConfig censorConfigFromJson(const json& root) {
     };
 }
 
-CensorConfig loadCensorConfig(const std::string& path) {
+json readConfigFile(const std::string& path) {
     const std::filesystem::path p(path);
     const auto ext = p.extension().string();
 
@@ -271,7 +328,7 @@ CensorConfig loadCensorConfig(const std::string& path) {
         std::ifstream f(path);
         if (!f.is_open())
             throw std::runtime_error("Failed to open JSON file: " + path);
-        return censorConfigFromJson(json::parse(f));
+        return json::parse(f);
     }
 
     // Treat everything else as YAML
@@ -281,7 +338,11 @@ CensorConfig loadCensorConfig(const std::string& path) {
     } catch (const YAML::Exception& e) {
         throw std::runtime_error("Failed to load YAML file '" + path + "': " + e.what());
     }
-    return censorConfigFromJson(yamlToJson(root));
+    return yamlToJson(root);
+}
+
+CensorConfig loadCensorConfig(const std::string& path) {
+    return censorConfigFromJson(readConfigFile(path));
 }
 
 int getCensorStylePriority(const CensorStyle style) {
