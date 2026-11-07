@@ -18,12 +18,13 @@ static void logWarning(const std::string& msg) { logConfigWarning(msg); }
 
 static const std::vector<std::string> ROOT_KEYS = {
     "features_to_censor", "default_censor_config", "feature_overrides",
-    "merge_overlapping_censor_boxes", "merge_overlapping_borders", "enable_overlays",
+    "merge_overlapping_borders", "enable_overlays",
     "force_inverse_censor", "inverse_censor_style", "enable_watermark", "stickers_dir",
 };
 static const std::map<std::string, std::string> REMOVED_ROOT_KEYS = {
     {"body_conf_threshold", "set min_probability on the segmentation label (e.g. feature_overrides.BODY)."},
     {"body_seg_override",   "models now run when the censor config needs their labels."},
+    {"merge_overlapping_censor_boxes", "it merged duplicate detections from multi-pass detection, which censor_core never had."},
 };
 static const std::vector<std::string> CENSOR_BOX_KEYS = {
     "censor_style", "overlay", "shape", "border", "width_area_safety", "height_area_safety",
@@ -250,7 +251,6 @@ CensorConfig censorConfigFromJson(const json& root) {
 
     return CensorConfig{
         .features_to_censor             = std::move(featuresToCensor),
-        .merge_overlapping_censor_boxes = root.value("merge_overlapping_censor_boxes", false),
         .merge_overlapping_borders      = root.value("merge_overlapping_borders",      false),
         .enable_overlays                = root.value("enable_overlays",                true),
         .force_inverse_censor           = root.value("force_inverse_censor",           false),

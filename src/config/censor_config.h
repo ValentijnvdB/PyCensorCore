@@ -73,7 +73,6 @@ struct CensorBox {
 // -------------------------------- CensorConfig --------------------------------
 struct CensorConfig {
     std::map<std::string, CensorBox>         features_to_censor;
-    bool                                     merge_overlapping_censor_boxes;
     bool                                     merge_overlapping_borders;
     bool                                     enable_overlays;
     bool                                     force_inverse_censor;

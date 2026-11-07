@@ -147,6 +147,7 @@ merging) is unchanged. Only the body-segmentation keys changed:
 | `FULL_BODY` in `features_to_censor` / `feature_overrides` | `BODY` (your segmentation label) |
 | `body_conf_threshold: 0.4` | `feature_overrides: {BODY: {min_probability: 0.4}}` |
 | `body_seg_override` | delete it (models run when the config needs them) |
+| `merge_overlapping_censor_boxes` | delete it (it never did anything in censor_core) |
 | — | `shape: mask` uses the segmentation outline (segmentation labels only) |
 
 Removed keys print a warning that says what replaces them. Misspelled keys and
@@ -297,7 +298,8 @@ otherwise the same.
       `ImagePipeline.from_yaml(...)`; same for `VideoPipeline`.
 - [ ] In censor configs: `FULL_BODY` → `BODY`, `intersect_human: true` →
       `clip_to: [BODY]`, `body_conf_threshold` → `BODY.min_probability`.
-      Remove `intersect_human: false` and `body_seg_override`.
+      Remove `intersect_human: false`, `body_seg_override` and
+      `merge_overlapping_censor_boxes`.
 - [ ] Fix the keys the new warnings point out (e.g. `min_prob`,
       `blur_strength`).
 - [ ] Replace `result["features"|"bodies"|"eyes"]` with `result["detections"]`.

@@ -131,7 +131,6 @@ Unknown or misspelled keys and labels print a warning with a suggestion.
 | `enable_overlays` | `true` | draw text/sticker overlays |
 | `enable_watermark` | `false` | add a small "Censored using CensorTool" mark |
 | `stickers_dir` | `./data/stickers` | root folder for sticker overlays |
-| `merge_overlapping_censor_boxes` | `false` | accepted, but not implemented yet |
 
 **Censor box** (`default_censor_config` and each entry in `feature_overrides`)
 

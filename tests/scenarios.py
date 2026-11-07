@@ -29,7 +29,6 @@ _BASE: dict[str, Any] = {
     },
     "inverse_censor_style": {"type": "blur", "strength": 31},
     "enable_overlays": False,
-    "merge_overlapping_censor_boxes": False,
     "merge_overlapping_borders": False,
 }
 

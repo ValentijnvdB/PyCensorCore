@@ -131,6 +131,9 @@ def test_removed_keys_explain_replacement(cc, capfd) -> None:
     assert "'intersect_human'" in err and "clip_to" in err
     assert "'body_seg_override'" in err and "no longer supported" in err
 
+    cc.Job(config=_cfg(["FACE_MALE"], merge_overlapping_censor_boxes=True))
+    assert "'merge_overlapping_censor_boxes'" in capfd.readouterr().err
+
 
 # ------------------------------------------------------------------ on-demand models
 
