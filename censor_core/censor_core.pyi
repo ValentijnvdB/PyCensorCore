@@ -7,8 +7,9 @@ auto-completion and static type checking (mypy / pyright / PyCharm).
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 import numpy as np
+import numpy.typing as npt
 
 # ── TypedDicts for return values ───────────────────────────────────────────────
 # The C++ side returns plain dicts; these aliases document their shape.
@@ -40,6 +41,46 @@ class ProcessedResultDict:
     eyes: list[dict[str, Any]]             # list of EyeDict-shaped dicts
 
 # ── CoreConfig ────────────────────────────────────────────────────────────────
+
+class YoloModel:
+    """
+    A YOLO ONNX model: YOLOv8/11 or end-to-end YOLOv10/26, detect or segment.
+
+    Class names, input size, task and output layout are read from the model;
+    the keyword arguments override them.
+    """
+    def __init__(
+        self,
+        path: str,
+        *,
+        gpu: bool = False,
+        cuda_device: int = 0,
+        resize: Literal["letterbox", "stretch", "rect"] = "letterbox",
+        layout: Literal["auto", "v8", "end2end"] = "auto",
+        min_confidence: float = 0.25,
+        nms_iou: float = 0.7,
+        agnostic_nms: bool = False,
+        max_det: int = 300,
+        mask_threshold: float = 0.5,
+        classes: list[int] = ...,
+        names: list[str] = ...,
+        imgsz: int = 0,
+    ) -> None: ...
+    def detect(self, image: npt.NDArray[np.uint8], size: int = 0) -> list[DetectionDict]:
+        """Runs the model on a BGR image. size sets the input size of dynamic-input models."""
+        ...
+    @property
+    def names(self) -> list[str]: ...
+    @property
+    def task(self) -> Literal["detect", "segment"]: ...
+    @property
+    def layout(self) -> Literal["v8", "end2end"]: ...
+    @property
+    def dynamic_input(self) -> bool: ...
+    @property
+    def input_size(self) -> tuple[int, int]:
+        """(width, height): the fixed input size, or the default for dynamic models."""
+        ...
 
 class CoreConfig:
     """

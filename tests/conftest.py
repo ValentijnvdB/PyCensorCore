@@ -8,6 +8,7 @@ CENSOR_CORE_MODELS        Directory containing the ONNX models (default: <repo>/
                               640m.onnx                 NudeNet v3
                               pfld.onnx                 68-point face landmarks
                               yolo/yolo26n-seg.onnx     COCO segmentation (end2end)
+                              yolo/8-11/yolo11n-seg.onnx  COCO segmentation (v8 layout; optional)
 CENSOR_CORE_TEST_IMAGES   Directory containing bus.jpg and zidane.jpg
                           (default: the assets folder of the installed `ultralytics` package).
 
