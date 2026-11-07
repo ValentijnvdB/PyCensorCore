@@ -27,11 +27,9 @@ Box toBox(
     }
     const CensorBox& censorBox = it->second;
 
-    // Expand corners outward
-    const cv::Point center = boundingBoxCenter(points);
-    const float offsetX = static_cast<float>(center.x) * censorBox.width_area_safety  / 2.0f;
-    const float offsetY = static_cast<float>(center.y) * censorBox.height_area_safety / 2.0f;
-    const std::vector<cv::Point> expandedPoints = expandShape(points, offsetX, offsetY);
+    // Safety margin: 0.1 makes the shape 10% wider (5% on each side).
+    const std::vector<cv::Point> expandedPoints = scaleShape(
+        points, 1.0f + censorBox.width_area_safety, 1.0f + censorBox.height_area_safety);
 
     // Time range
     const double halfTime = censorBox.time_safety / 2.0;

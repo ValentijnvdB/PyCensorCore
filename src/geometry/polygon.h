@@ -22,11 +22,11 @@ Polygon intersectPolygons(const Polygon& a, const Polygon& b);
 /** Unions two polygons and returns the largest resulting outline (a if the union is empty). */
 Polygon unionPolygons(const Polygon& a, const Polygon& b);
 
-/** Moves every point away from the centroid by (offsetX, offsetY) along its centroid ray. */
-Polygon expandShape(const Polygon& points, float offsetX, float offsetY);
-
-/** Center of the axis-aligned bounding box of the points. */
-cv::Point boundingBoxCenter(const Polygon& points);
+/**
+ * Scales the polygon around the center of its bounding box.
+ * scaleX = 1.1 makes it 10% wider; values < 1 shrink it.
+ */
+Polygon scaleShape(const Polygon& points, float scaleX, float scaleY);
 
 /** Chaikin corner-cutting; each iteration doubles the number of points. */
 Polygon chaikin(const Polygon& points, int iterations = 2);

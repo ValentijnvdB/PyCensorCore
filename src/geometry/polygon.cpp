@@ -55,35 +55,19 @@ Polygon unionPolygons(const Polygon& a, const Polygon& b) {
     return fromPathD(largest(result));
 }
 
-Polygon expandShape(const Polygon& points, const float offsetX, const float offsetY) {
-    const size_t n = points.size();
-    if (n == 0) return {};
+Polygon scaleShape(const Polygon& points, const float scaleX, const float scaleY) {
+    if (points.empty()) return {};
 
-    float cx = 0.f, cy = 0.f;
-    for (const auto& p : points) {
-        cx += static_cast<float>(p.x);
-        cy += static_cast<float>(p.y);
-    }
-    cx /= static_cast<float>(n);
-    cy /= static_cast<float>(n);
+    const cv::Rect bbox = cv::boundingRect(points);
+    const float cx = static_cast<float>(bbox.x) + static_cast<float>(bbox.width)  / 2.f;
+    const float cy = static_cast<float>(bbox.y) + static_cast<float>(bbox.height) / 2.f;
 
     Polygon result;
-    result.reserve(n);
-    for (const auto& p : points) {
-        const float dx = static_cast<float>(p.x) - cx;
-        const float dy = static_cast<float>(p.y) - cy;
-        const float norm = std::sqrt(dx * dx + dy * dy);
-        const float ux = norm < 1e-6f ? 0.f : dx / norm;
-        const float uy = norm < 1e-6f ? 0.f : dy / norm;
-        result.emplace_back(static_cast<int>(std::round(static_cast<float>(p.x) + ux * offsetX)),
-                            static_cast<int>(std::round(static_cast<float>(p.y) + uy * offsetY)));
-    }
+    result.reserve(points.size());
+    for (const auto& p : points)
+        result.emplace_back(static_cast<int>(std::round(cx + (static_cast<float>(p.x) - cx) * scaleX)),
+                            static_cast<int>(std::round(cy + (static_cast<float>(p.y) - cy) * scaleY)));
     return result;
-}
-
-cv::Point boundingBoxCenter(const Polygon& points) {
-    const cv::Rect bbox = cv::boundingRect(points);
-    return {bbox.x + bbox.width / 2, bbox.y + bbox.height / 2};
 }
 
 Polygon chaikin(const Polygon& points, const int iterations) {
