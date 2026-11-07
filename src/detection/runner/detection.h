@@ -53,9 +53,17 @@ protected:
     DetectionWorkers  _workers;
 };
 
+/** Whether a censor config needs body segmentation. */
+enum class BodySegNeed {
+    No,                 // never (or body_seg_override: false)
+    IfFeaturesNeedIt,   // only if a detected feature has intersect_human
+    Yes,                // always (FULL_BODY, or body_seg_override: true)
+};
+BodySegNeed bodySegNeed(const CensorConfig& config);
+
 /** True if the config censors any eye label, i.e. eye detection is worth running. */
 bool wantsEyes(const CensorConfig& config);
 
-bool requiresBodySegmentation(const std::vector<Detection>& features, std::map<std::string, CensorBox>& featuresToCensor);
+bool requiresBodySegmentation(const std::vector<Detection>& features, const std::map<std::string, CensorBox>& featuresToCensor);
 
 #endif //CENSORCORE_DETECTION_H

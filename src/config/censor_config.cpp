@@ -304,6 +304,9 @@ CensorConfig censorConfigFromJson(const json& root) {
         body_seg_override = root.value("body_seg_override", false);
     }
 
+    // Computed before the map is moved into the result below.
+    const bool requiresBodySeg = anyRequireBodySeg(featuresToCensor);
+
     return CensorConfig{
         .features_to_censor             = std::move(featuresToCensor),
         .merge_overlapping_censor_boxes = root.value("merge_overlapping_censor_boxes", false),
@@ -314,7 +317,7 @@ CensorConfig censorConfigFromJson(const json& root) {
         .enable_watermark               = root.value("enable_watermark",               false),
         .stickers_dir                   = root.value("stickers_dir",                   std::string("./data/stickers")),
         .body_conf_threshold            = root.value("body_conf_threshold",           0.5f),
-        .requires_body_seg              = anyRequireBodySeg(featuresToCensor),
+        .requires_body_seg              = requiresBodySeg,
         .has_body_seg_override          = has_body_seg_override,
         .body_seg_override              = body_seg_override
     };

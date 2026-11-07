@@ -18,16 +18,16 @@ import pytest
 from conftest import GOLDEN_DIR, TEST_IMAGES
 from scenarios import DETECTION_CONFIG, SCENARIOS
 
-MIN_SCORE = 0.05     # features below this are noise and not recorded
+MIN_SCORE = 0.05     # detections below this are noise and not recorded
 BOX_TOL_PX = 2       # allowed box coordinate drift
 SCORE_TOL = 0.01     # allowed score drift
 MASK_MIN_IOU = 0.99  # censored-pixel masks must overlap at least this much
 
 
-def _run(pipeline, cc, image_path: Path, config: dict) -> tuple[np.ndarray, dict]:
+def _run(pipeline, cc, image_path: Path, config: dict, early_exit: bool = False) -> tuple[np.ndarray, dict]:
     original = cv2.imread(str(image_path))
     assert original is not None, image_path
-    job = cc.Job(image=original, config=config, use_cache=False)
+    job = cc.Job(image=original, config=config, use_cache=False, early_exit=early_exit)
     job = pipeline.submit(job).wait()
     assert job.success, job.error
     return original, job.result
@@ -47,6 +47,8 @@ def _summarise(result: dict) -> dict:
     )
     bodies = []
     for b in result["bodies"]:
+        if b["score"] < MIN_SCORE:
+            continue
         pts = np.array(b["shape"], dtype=np.int32)
         x, y, w, h = cv2.boundingRect(pts)
         bodies.append({"score": round(float(b["score"]), 4), "bbox": [x, y, w, h]})
@@ -65,7 +67,8 @@ def _assert_close(actual: list[dict], expected: list[dict], key: str, what: str)
 
 @pytest.mark.parametrize("image", TEST_IMAGES)
 def test_detections(cc, pipelines, images_dir, update_goldens, image: str) -> None:
-    _, result = _run(pipelines["s"], cc, images_dir / image, DETECTION_CONFIG)
+    # early_exit returns the raw (unfiltered) model output.
+    _, result = _run(pipelines["s"], cc, images_dir / image, DETECTION_CONFIG, early_exit=True)
     actual = _summarise(result)
     golden = GOLDEN_DIR / f"detections_{Path(image).stem}.json"
 

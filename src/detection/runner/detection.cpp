@@ -9,13 +9,24 @@
 #include "../../models/yolo.h"
 
 
-bool requiresBodySegmentation(const std::vector<Detection>& features, std::map<std::string, CensorBox>& featuresToCensor) {
+bool requiresBodySegmentation(const std::vector<Detection>& features, const std::map<std::string, CensorBox>& featuresToCensor) {
+    // find(), not operator[]: operator[] inserted every detected label into the
+    // job's config with a zero-initialized CensorBox (min_probability 0).
     for (const auto& f: features) {
-        if (auto label = f.label; featuresToCensor[label].intersect_human) {
+        if (const auto it = featuresToCensor.find(f.label); it != featuresToCensor.end() && it->second.intersect_human)
             return true;
-        }
     }
     return false;
+}
+
+BodySegNeed bodySegNeed(const CensorConfig& config) {
+    if (config.has_body_seg_override)
+        return config.body_seg_override ? BodySegNeed::Yes : BodySegNeed::No;
+    if (config.features_to_censor.count("FULL_BODY"))
+        return BodySegNeed::Yes;
+    if (config.requires_body_seg)
+        return BodySegNeed::IfFeaturesNeedIt;
+    return BodySegNeed::No;
 }
 
 static const char* const EYE_LABELS[] = {"EYES_FEMALE", "EYES_MALE"};

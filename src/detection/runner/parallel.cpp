@@ -4,9 +4,8 @@ bool ParallelAnalyzer::analyze(std::shared_ptr<Job>& job, ImageDetectionOutput& 
     if (job->cancelled.load()) return false;
 
     const bool need_features = !detection.features.has_value();
-    // only run body segmentation if (bodies is empty OR override is true) AND override is not false
-    const bool need_bodies = (!detection.bodies.has_value() || (job->config.has_body_seg_override && job->config.body_seg_override))
-                                 && !(job->config.has_body_seg_override && !job->config.body_seg_override);
+    // Features are not known yet, so run body segmentation whenever the config might need it.
+    const bool need_bodies = !detection.bodies.has_value() && bodySegNeed(job->config) != BodySegNeed::No;
     const bool need_eyes = !detection.eyes.has_value() && wantsEyes(job->config);
 
     // Submit both requests before waiting on either.

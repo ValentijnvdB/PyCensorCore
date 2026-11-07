@@ -12,9 +12,10 @@ bool SequentialAnalyzer::analyze(std::shared_ptr<Job>& job, ImageDetectionOutput
         if (!collectFeatures(*job, detection, pending)) return false;
     }
 
-    if (((need_bodies && requiresBodySegmentation(detection.features.value(), job->config.features_to_censor))
-        || (job->config.has_body_seg_override && job->config.body_seg_override))
-        && !(job->config.has_body_seg_override && !job->config.body_seg_override))
+    const BodySegNeed bodies = bodySegNeed(job->config);
+    if (need_bodies && (bodies == BodySegNeed::Yes ||
+                        (bodies == BodySegNeed::IfFeaturesNeedIt &&
+                         requiresBodySegmentation(detection.features.value(), job->config.features_to_censor))))
     {
         auto pending = submitBodies(*job);
         if (!collectBodies(*job, detection, pending)) return false;

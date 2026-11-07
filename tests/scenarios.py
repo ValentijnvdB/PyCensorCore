@@ -13,6 +13,9 @@ that fixing them shows up as an explicit, reviewable golden diff:
                   whether to run body segmentation.
   full_body       Body segmentation does not filter on class, so non-person COCO
                   objects (bus, tie, ...) become "bodies".
+  full_body_no_override
+                  Without body_seg_override, the sequential runner never runs body
+                  segmentation for FULL_BODY, so nothing is censored.
 """
 from __future__ import annotations
 
@@ -58,6 +61,15 @@ SCENARIOS: dict[str, tuple[str, dict[str, Any]]] = {
     "full_body": (
         "s",
         _cfg(["FULL_BODY"], {"FULL_BODY": {"censor_style": {"type": "blur", "strength": 25}}}, body_seg_override=True),
+    ),
+    # FULL_BODY alone must trigger body segmentation, in both modes.
+    "full_body_no_override": (
+        "s",
+        _cfg(["FULL_BODY"], {"FULL_BODY": {"censor_style": {"type": "blur", "strength": 25}}}),
+    ),
+    "full_body_no_override_parallel": (
+        "p",
+        _cfg(["FULL_BODY"], {"FULL_BODY": {"censor_style": {"type": "blur", "strength": 25}}}),
     ),
     "eyes": ("s", _cfg(["EYES_FEMALE", "EYES_MALE"], body_seg_override=False)),
     "margins": (
