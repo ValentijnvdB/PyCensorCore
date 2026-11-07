@@ -49,7 +49,7 @@ def _summarise(result: dict) -> dict:
     for b in result["detections"]:
         if b["label"] != "BODY" or b["score"] < MIN_SCORE:
             continue
-        pts = np.array(b["polygon"], dtype=np.int32)
+        pts = np.concatenate([np.array(p, dtype=np.int32) for p in b["polygons"]])
         x, y, w, h = cv2.boundingRect(pts)
         bodies.append({"score": round(float(b["score"]), 4), "bbox": [x, y, w, h]})
     bodies.sort(key=lambda b: -b["score"])

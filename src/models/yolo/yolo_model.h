@@ -102,7 +102,7 @@ private:
     std::vector<Candidate> decodeV8(const DetectorOutput& output) const;
     std::vector<Candidate> decodeEndToEnd(const DetectorOutput& output, const InputTransform& t) const;
     [[nodiscard]] bool     classAllowed(int classId) const;
-    Polygon                maskPolygon(const Candidate& c, const DetectorOutput& output, const InputTransform& t) const;
+    std::vector<Polygon>   maskPolygons(const Candidate& c, const DetectorOutput& output, const InputTransform& t) const;
 
     YoloOptions              _options;
     std::string              _modelName;

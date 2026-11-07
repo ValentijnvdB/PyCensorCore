@@ -14,7 +14,7 @@ struct Detection {
     std::string label;
     float score;
     std::array<float, 4> box; // [x, y, w, h] in original image space
-    std::vector<cv::Point> polygon; // outline in original image space; empty for detect-only models
+    std::vector<std::vector<cv::Point>> polygons; // outline parts in image space; empty for detect-only models
 
     // Cascades and landmarks: the detection this one was found in.
     std::string parent_stage;       // stage (model) name of the parent; empty for whole-image detections

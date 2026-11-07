@@ -9,14 +9,15 @@
 //   video: uint32 frame count, then per frame: uint32 frame number, <entries>
 //   <entries>: uint32 count, then per entry: string stage, string fingerprint,
 //              uint32 count, then per detection:
-//                string label, float score, float[4] box, polygon,
+//                string label, float score, float[4] box,
+//                uint32 part count, then per part: polygon,
 //                string parent_stage, int32 parent
 //   polygon: uint32 count, then count * (int32 x, int32 y)
 //   string:  uint32 length, then bytes
 
 constexpr uint32_t IMG_CACHE_MAGIC   = 0x56494D47u;
 constexpr uint32_t VID_CACHE_MAGIC   = 0x56434348u;
-constexpr uint32_t CACHE_VERSION     = 5u;  // 5: per-stage entries with fingerprints
+constexpr uint32_t CACHE_VERSION     = 6u;  // 5: per-stage entries with fingerprints; 6: multi-part outlines
 
 constexpr uint32_t MAX_COUNT = 1u << 24;  // guards against corrupt files
 
@@ -49,10 +50,13 @@ void writeDetection(std::FILE* f, const Detection& d) {
     writeString(f, d.label);
     writeRaw(f, d.score);
     std::fwrite(d.box.data(), sizeof(float), 4, f);
-    writeRaw(f, static_cast<uint32_t>(d.polygon.size()));
-    for (const auto& pt : d.polygon) {
-        writeRaw(f, static_cast<int32_t>(pt.x));
-        writeRaw(f, static_cast<int32_t>(pt.y));
+    writeRaw(f, static_cast<uint32_t>(d.polygons.size()));
+    for (const auto& part : d.polygons) {
+        writeRaw(f, static_cast<uint32_t>(part.size()));
+        for (const auto& pt : part) {
+            writeRaw(f, static_cast<int32_t>(pt.x));
+            writeRaw(f, static_cast<int32_t>(pt.y));
+        }
     }
     writeString(f, d.parent_stage);
     writeRaw(f, static_cast<int32_t>(d.parent));
@@ -89,13 +93,18 @@ bool readString(std::FILE* f, std::string& out) {
 bool readDetection(std::FILE* f, Detection& d) {
     if (!readString(f, d.label) || !readRaw(f, d.score)) return false;
     if (std::fread(d.box.data(), sizeof(float), 4, f) != 4) return false;
-    uint32_t n = 0;
-    if (!readCount(f, n)) return false;
-    d.polygon.resize(n);
-    for (auto& pt : d.polygon) {
-        int32_t x = 0, y = 0;
-        if (!readRaw(f, x) || !readRaw(f, y)) return false;
-        pt = {x, y};
+    uint32_t parts = 0;
+    if (!readCount(f, parts)) return false;
+    d.polygons.resize(parts);
+    for (auto& part : d.polygons) {
+        uint32_t n = 0;
+        if (!readCount(f, n)) return false;
+        part.resize(n);
+        for (auto& pt : part) {
+            int32_t x = 0, y = 0;
+            if (!readRaw(f, x) || !readRaw(f, y)) return false;
+            pt = {x, y};
+        }
     }
     int32_t parent = -1;
     if (!readString(f, d.parent_stage) || !readRaw(f, parent)) return false;

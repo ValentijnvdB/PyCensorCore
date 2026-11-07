@@ -80,7 +80,7 @@ def test_end2end_detect_letterbox_mapping(cc, tmp_path):
     assert dets[0]["score"] == pytest.approx(0.9)
     # x: 10 / 0.5 = 20 .. 60; y: (20 - 16) / 0.5 = 8 .. (40 - 16) / 0.5 = 48
     assert boxes(dets) == [[20, 8, 40, 40]]
-    assert dets[0]["polygon"] == []
+    assert dets[0]["polygons"] == []
 
 
 def test_stretch_mapping(cc, tmp_path):
@@ -133,8 +133,42 @@ def test_segment_mask_follows_box_and_letterbox(cc, tmp_path):
     assert m.task == "segment"
     (det,) = m.detect(WIDE)
     assert boxes([det]) == [[32, 16, 64, 32]]
-    x, y, w, h = cv2.boundingRect(np.array(det["polygon"], np.int32))
+    assert len(det["polygons"]) == 1
+    x, y, w, h = cv2.boundingRect(np.array(det["polygons"][0], np.int32))
     assert abs(x - 32) <= 2 and abs(y - 16) <= 2 and abs(w - 64) <= 3 and abs(h - 32) <= 3
+
+
+def _two_blob_model(tmp_path) -> str:
+    # 16x16 prototypes over the 64x64 input (4 input px = 8 image px each). Two
+    # separate "on" regions inside one box covering the whole image content.
+    protos = np.full((1, 1, 16, 16), -10, np.float32)
+    protos[0, 0, 5:11, 1:5] = 10    # left blob
+    protos[0, 0, 5:11, 11:15] = 10  # right blob
+    return make_model(tmp_path / "blobs.onnx", [e2e_rows([0, 16, 64, 48, 0.9, 0, 1.0], nm=1), protos],
+                      metadata={"end2end": "True", "names": "{0: 'blob'}"})
+
+
+def test_segment_keeps_detached_parts(cc, tmp_path):
+    (det,) = cc.YoloModel(_two_blob_model(tmp_path)).detect(WIDE)
+    assert len(det["polygons"]) == 2
+    xs = sorted(cv2.boundingRect(np.array(p, np.int32))[0] for p in det["polygons"])
+    assert xs[0] < 30 and xs[1] > 80  # one part on each side of the gap
+
+
+def test_pipeline_censors_every_part(cc, tmp_path):
+    path = _two_blob_model(tmp_path)
+    config = {
+        "features_to_censor": ["blob"],
+        "default_censor_config": {"censor_style": {"type": "bar", "color": [0, 0, 0]}, "min_probability": 0.5},
+        "inverse_censor_style": {"type": "blur", "strength": 31},
+    }
+    with cc.ImagePipeline(models=[{"path": path}], max_workers=1) as p:
+        job = p.submit(cc.Job(image=WIDE.copy(), config=config, use_cache=False)).wait()
+    assert job.success, job.error
+    changed = (job.result["image"] != WIDE).any(axis=2)
+    assert changed[20:50, 10:35].mean() > 0.8    # left part censored
+    assert changed[20:50, 92:118].mean() > 0.8   # right part censored
+    assert not changed[:, 55:75].any()           # the gap between them is not
 
 
 def test_segment_negative_coefficient_gives_no_polygon(cc, tmp_path):
@@ -142,7 +176,7 @@ def test_segment_negative_coefficient_gives_no_polygon(cc, tmp_path):
     path = make_model(tmp_path / "m.onnx", [e2e_rows([16, 24, 48, 40, 0.9, 0, -1.0], nm=1), protos],
                       metadata={"end2end": "True"})
     (det,) = cc.YoloModel(path).detect(WIDE)
-    assert det["polygon"] == []
+    assert det["polygons"] == []
 
 
 def test_rect_pads_dynamic_input_to_multiple_of_32(cc, tmp_path):
@@ -217,7 +251,7 @@ def test_layouts_agree_on_people(cc, models_dir, images_dir):
     assert len(found["v8"]) == len(found["end2end"]) >= 3
     for d in found["end2end"]:
         assert max(_iou(d["box"], o["box"]) for o in found["v8"]) > 0.9
-        assert len(d["polygon"]) >= 3
+        assert d["polygons"] and all(len(p) >= 3 for p in d["polygons"])
 
 
 @pytest.mark.skipif(importlib.util.find_spec("ultralytics") is None, reason="ultralytics not installed")

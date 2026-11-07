@@ -113,7 +113,8 @@ std::vector<Box> buildBoxes(
         auto& list = outlines[target];
         for (const auto& [_, dets] : detections)
             for (const auto& d : dets)
-                if (d.label == target && d.score >= minProb && !d.polygon.empty()) list.push_back(d.polygon);
+                if (d.label == target && d.score >= minProb)
+                    list.insert(list.end(), d.polygons.begin(), d.polygons.end());
     }
 
     std::vector<Box> boxes;
@@ -124,15 +125,24 @@ std::vector<Box> buildBoxes(
             const CensorBox* box = censored(d);
             if (!box) continue;
 
-            // Outline when there is one; ELLIPSE/CIRCLE/RECTANGLE are derived from its extremes.
-            const auto points = d.polygon.empty() ? boxCorners(d.box) : d.polygon;
-
             std::vector<std::vector<cv::Point>> clipTo;
             for (const auto& target : box->clip_to) {
                 const auto& o = outlines[target];
                 clipTo.insert(clipTo.end(), o.begin(), o.end());
             }
-            boxes.push_back(toBox(points, d.label, d.score, clipTo, timestamp, config));
+
+            if (d.polygons.empty()) {
+                boxes.push_back(toBox(boxCorners(d.box), d.label, d.score, clipTo, timestamp, config));
+            } else if (box->shape == DEFAULT || box->shape == MASK) {
+                // One censor box per outline part.
+                for (const auto& part : d.polygons)
+                    boxes.push_back(toBox(part, d.label, d.score, clipTo, timestamp, config));
+            } else {
+                // ELLIPSE/CIRCLE/RECTANGLE are fitted around all parts together.
+                std::vector<cv::Point> all;
+                for (const auto& part : d.polygons) all.insert(all.end(), part.begin(), part.end());
+                boxes.push_back(toBox(all, d.label, d.score, clipTo, timestamp, config));
+            }
         }
     }
     return boxes;

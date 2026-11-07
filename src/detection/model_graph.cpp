@@ -390,7 +390,8 @@ std::vector<Detection> ModelGraph::collect(const Stage& s, Pending& p) const {
             for (auto& d : dets) {
                 d.box[0] += static_cast<float>(crop.offset.x);
                 d.box[1] += static_cast<float>(crop.offset.y);
-                for (auto& pt : d.polygon) pt += crop.offset;
+                for (auto& part : d.polygons)
+                    for (auto& pt : part) pt += crop.offset;
                 d.parent_stage = crop.parentStage;
                 d.parent       = crop.parent;
                 out.push_back(std::move(d));
@@ -415,7 +416,7 @@ std::vector<Detection> ModelGraph::collect(const Stage& s, Pending& p) const {
         d.score        = f.score;
         d.box          = {static_cast<float>(r.x), static_cast<float>(r.y),
                           static_cast<float>(r.width), static_cast<float>(r.height)};
-        d.polygon      = std::move(eye.eyeShape);
+        d.polygons     = {std::move(eye.eyeShape)};
         d.parent_stage = f.parentStage;
         d.parent       = f.parent;
         out.push_back(std::move(d));

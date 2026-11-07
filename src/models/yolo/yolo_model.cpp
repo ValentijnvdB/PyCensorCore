@@ -14,6 +14,9 @@
 
 namespace {
 
+constexpr double kMinPartArea     = 100.0;  // px^2
+constexpr double kMinPartFraction = 0.005;  // of the largest part
+
 float sigmoid(const float x) {
     return 1.0f / (1.0f + std::exp(-x));
 }
@@ -383,7 +386,7 @@ std::vector<YoloModel::Candidate> YoloModel::decodeEndToEnd(const DetectorOutput
     return result;
 }
 
-Polygon YoloModel::maskPolygon(const Candidate& c, const DetectorOutput& output, const InputTransform& t) const {
+std::vector<Polygon> YoloModel::maskPolygons(const Candidate& c, const DetectorOutput& output, const InputTransform& t) const {
     const auto& protoShape = output.shapes[1];
     const int   nm = static_cast<int>(protoShape[1]);
     const int   mh = static_cast<int>(protoShape[2]);
@@ -459,12 +462,23 @@ Polygon YoloModel::maskPolygon(const Candidate& c, const DetectorOutput& output,
     cv::findContours(binary, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE, cv::Point(bx1, by1));
     if (contours.empty()) return {};
 
-    const auto& largest = *std::max_element(contours.begin(), contours.end(), [](const auto& a, const auto& b) {
-        return cv::contourArea(a) < cv::contourArea(b);
+    // Keep every part except specks: a detached hand matters, a few stray pixels do not.
+    double largest = 0;
+    for (const auto& c : contours) largest = std::max(largest, cv::contourArea(c));
+    const double minArea = std::max(kMinPartArea, kMinPartFraction * largest);
+
+    std::vector<Polygon> parts;
+    for (const auto& c : contours) {
+        if (cv::contourArea(c) < minArea) continue;
+        Polygon simplified;
+        cv::approxPolyDP(c, simplified, 5.0, /*closed=*/true);
+        if (simplified.size() >= 3) parts.push_back(chaikin(simplified, 2));
+    }
+    // Largest part first.
+    std::sort(parts.begin(), parts.end(), [](const auto& a, const auto& b) {
+        return cv::contourArea(a) > cv::contourArea(b);
     });
-    Polygon simplified;
-    cv::approxPolyDP(largest, simplified, 5.0, /*closed=*/true);
-    return chaikin(simplified, 2);
+    return parts;
 }
 
 std::vector<Detection> YoloModel::decode(const DetectorOutput& output, const InputTransform& t) const {
@@ -491,7 +505,7 @@ std::vector<Detection> YoloModel::decode(const DetectorOutput& output, const Inp
         det.label = label(c.classId);
         det.score = c.score;
         det.box   = {x1, y1, x2 - x1, y2 - y1};
-        if (_numMasks > 0) det.polygon = maskPolygon(c, output, t);
+        if (_numMasks > 0) det.polygons = maskPolygons(c, output, t);
         result.push_back(std::move(det));
     }
     return result;

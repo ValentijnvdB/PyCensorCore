@@ -19,7 +19,7 @@ class DetectionDict:
     label: str
     score: float
     box: tuple[float, float, float, float]  # x, y, width, height (image pixels)
-    polygon: list[tuple[int, int]]  # outline for segmentation models (and eyes); empty otherwise
+    polygons: list[list[tuple[int, int]]]  # outline parts (largest first) for segmentation models and eyes; empty otherwise
 
 class PipelineDetectionDict(DetectionDict):
     """A detection in Job.result["detections"]."""

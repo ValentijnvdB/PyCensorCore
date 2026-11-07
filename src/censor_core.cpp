@@ -64,7 +64,9 @@ static py::dict detectionToDict(const Detection& d) {
     out["label"]   = d.label;
     out["score"]   = d.score;
     out["box"]     = py::make_tuple(d.box[0], d.box[1], d.box[2], d.box[3]);
-    out["polygon"] = polygonToList(d.polygon);
+    py::list polygons;
+    for (const auto& part : d.polygons) polygons.append(polygonToList(part));
+    out["polygons"] = polygons;
     return out;
 }
 
