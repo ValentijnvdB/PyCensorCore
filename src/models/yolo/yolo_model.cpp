@@ -371,47 +371,61 @@ Polygon YoloModel::maskPolygon(const Candidate& c, const DetectorOutput& output,
         std::copy(row + 6, row + 6 + nm, coeffs.begin());
     }
 
-    // Box in prototype coordinates.
+    // Mask logits (coeffs . protos) at prototype resolution, inside the box
+    // plus a 1-pixel margin so bilinear upsampling has neighbours at the edges.
     const auto inW = static_cast<float>(t.input.width);
     const auto inH = static_cast<float>(t.input.height);
     const float rx = static_cast<float>(mw) / inW;
     const float ry = static_cast<float>(mh) / inH;
-    const int px1 = std::clamp(static_cast<int>(std::floor(c.x1 / inW * mw)), 0, mw - 1);
-    const int py1 = std::clamp(static_cast<int>(std::floor(c.y1 / inH * mh)), 0, mh - 1);
-    const int px2 = std::clamp(static_cast<int>(std::ceil (c.x2 / inW * mw)), 0, mw);
-    const int py2 = std::clamp(static_cast<int>(std::ceil (c.y2 / inH * mh)), 0, mh);
+    const int px1 = std::clamp(static_cast<int>(std::floor(c.x1 * rx)) - 1, 0, mw);
+    const int py1 = std::clamp(static_cast<int>(std::floor(c.y1 * ry)) - 1, 0, mh);
+    const int px2 = std::clamp(static_cast<int>(std::ceil (c.x2 * rx)) + 1, 0, mw);
+    const int py2 = std::clamp(static_cast<int>(std::ceil (c.y2 * ry)) + 1, 0, mh);
+    if (px2 <= px1 || py2 <= py1) return {};
 
-    // mask = sigmoid(coeffs . protos) >= threshold, evaluated inside the box only.
-    cv::Mat mask = cv::Mat::zeros(mh, mw, CV_8UC1);
+    constexpr float kOutside = -50.f;
+    cv::Mat logits(mh, mw, CV_32FC1, cv::Scalar(kOutside));
     const size_t plane = static_cast<size_t>(mh) * mw;
     for (int y = py1; y < py2; ++y) {
-        auto* dst = mask.ptr<uint8_t>(y);
+        auto* dst = logits.ptr<float>(y);
         for (int x = px1; x < px2; ++x) {
             const size_t idx = static_cast<size_t>(y) * mw + x;
             float v = 0.f;
-            for (int k = 0; k < nm; ++k) {
-                if (std::abs(coeffs[k]) < 1e-5f) continue;
+            for (int k = 0; k < nm; ++k)
                 v += coeffs[k] * protos[k * plane + idx];
-            }
-            dst[x] = sigmoid(v) >= _options.mask_threshold ? 255 : 0;
+            dst[x] = v;
         }
     }
 
-    // Drop the letterbox padding, then scale to the original image.
-    const float ux1 = t.padX * rx;
-    const float uy1 = t.padY * ry;
-    const float ux2 = (t.padX + static_cast<float>(t.original.width)  * t.scaleX) * rx;
-    const float uy2 = (t.padY + static_cast<float>(t.original.height) * t.scaleY) * ry;
-    const cv::Rect content = cv::Rect(cv::Point(static_cast<int>(std::round(ux1)), static_cast<int>(std::round(uy1))),
-                                      cv::Point(static_cast<int>(std::round(ux2)), static_cast<int>(std::round(uy2))))
-                           & cv::Rect(0, 0, mw, mh);
-    if (content.empty()) return {};
+    // Box in original-image pixels.
+    const int bx1 = std::clamp(static_cast<int>(std::floor((c.x1 - t.padX) / t.scaleX)), 0, t.original.width);
+    const int by1 = std::clamp(static_cast<int>(std::floor((c.y1 - t.padY) / t.scaleY)), 0, t.original.height);
+    const int bx2 = std::clamp(static_cast<int>(std::ceil ((c.x2 - t.padX) / t.scaleX)), 0, t.original.width);
+    const int by2 = std::clamp(static_cast<int>(std::ceil ((c.y2 - t.padY) / t.scaleY)), 0, t.original.height);
+    if (bx2 <= bx1 || by2 <= by1) return {};
 
-    cv::Mat full;
-    cv::resize(mask(content), full, t.original, 0, 0, cv::INTER_NEAREST);
+    // Bilinear upsampling of just the box: original pixel (u, v) samples the
+    // prototype at (u + 0.5) * s + offset - 0.5, where the prototype grid
+    // covers the model input (letterbox padding included).
+    const double sx = static_cast<double>(rx) * t.scaleX;   // proto px per original px
+    const double sy = static_cast<double>(ry) * t.scaleY;
+    const double ox = (bx1 + 0.5) * sx + t.padX * rx - 0.5;
+    const double oy = (by1 + 0.5) * sy + t.padY * ry - 0.5;
+    const cv::Mat affine = (cv::Mat_<double>(2, 3) << sx, 0, ox, 0, sy, oy);
+
+    cv::Mat boxLogits;
+    cv::warpAffine(logits, boxLogits, affine, {bx2 - bx1, by2 - by1},
+                   cv::INTER_LINEAR | cv::WARP_INVERSE_MAP, cv::BORDER_REPLICATE);
+
+    // sigmoid(v) >= threshold  <=>  v >= logit(threshold)
+    const float th  = std::clamp(_options.mask_threshold, 1e-4f, 1.f - 1e-4f);
+    const float cut = std::log(th / (1.f - th));
+    cv::Mat binary;
+    cv::threshold(boxLogits, binary, cut, 255, cv::THRESH_BINARY);
+    binary.convertTo(binary, CV_8UC1);
 
     std::vector<Polygon> contours;
-    cv::findContours(full, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    cv::findContours(binary, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE, cv::Point(bx1, by1));
     if (contours.empty()) return {};
 
     const auto& largest = *std::max_element(contours.begin(), contours.end(), [](const auto& a, const auto& b) {

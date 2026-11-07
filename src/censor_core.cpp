@@ -3,6 +3,7 @@
 #include <pybind11/numpy.h>
 
 #include <chrono>
+#include <filesystem>
 #include <future>
 #include <thread>
 
@@ -12,6 +13,7 @@
 #include "config/censor_config.h"
 #include "config/general_config.h"
 
+#include "models/yolo/yolo_runner.h"
 #include "pipeline/image_pipeline.h"
 
 #include "types/job.h"
@@ -147,10 +149,83 @@ static std::shared_ptr<JobHandle> wait_any(const std::vector<std::shared_ptr<Job
 
 // ------------------------------------ Module ------------------------------------
 
+// ------------------------------------ YoloModel ------------------------------------
+
+/** Python-facing YOLO model: owns a running YoloRunner. */
+class PyYoloModel {
+public:
+    PyYoloModel(const std::string& path, const bool gpu, const int cudaDevice, YoloOptions options)
+        : _runner(std::filesystem::path(path).filename().string(), path, Device{gpu, cudaDevice}, std::move(options)) {
+        _runner.start();
+    }
+    ~PyYoloModel() { _runner.stop(); }
+    PyYoloModel(const PyYoloModel&)            = delete;
+    PyYoloModel& operator=(const PyYoloModel&) = delete;
+
+    py::list detect(const py::array_t<uint8_t>& image, const int size) {
+        const cv::Mat mat = numpyToMat(image);
+        std::vector<Detection> dets;
+        {
+            py::gil_scoped_release release;
+            dets = _runner.detect(mat, size);
+        }
+        py::list out;
+        for (const auto& d : dets) out.append(detectionToDict(d));
+        return out;
+    }
+
+    [[nodiscard]] const YoloModel& model() const { return _runner.model(); }
+
+private:
+    YoloRunner _runner;
+};
+
 PYBIND11_MODULE(censor_core, m) {
     m.doc() = "C++ Image & Video Censoring Pipeline";
 
     // ------------------------------------ Config ------------------------------------
+
+    py::class_<PyYoloModel>(m, "YoloModel", R"doc(
+A YOLO ONNX model (YOLOv8/11 or end-to-end YOLOv10/26, detect or segment).
+
+Class names, input size, task and output layout are read from the model;
+the keyword arguments override them.
+)doc")
+        .def(py::init([](const std::string& path, const bool gpu, const int cuda_device,
+                         const std::string& resize, const std::string& layout,
+                         const float min_confidence, const float nms_iou, const bool agnostic_nms,
+                         const int max_det, const float mask_threshold,
+                         std::vector<int> classes, std::vector<std::string> names, const int imgsz) {
+                 YoloOptions o;
+                 o.resize         = resizeModeFromString(resize);
+                 o.layout         = layoutFromString(layout);
+                 o.min_confidence = min_confidence;
+                 o.nms_iou        = nms_iou;
+                 o.agnostic_nms   = agnostic_nms;
+                 o.max_det        = max_det;
+                 o.mask_threshold = mask_threshold;
+                 o.classes        = std::move(classes);
+                 o.names          = std::move(names);
+                 o.imgsz          = imgsz;
+                 return std::make_unique<PyYoloModel>(path, gpu, cuda_device, std::move(o));
+             }),
+             py::arg("path"), py::kw_only(),
+             py::arg("gpu") = false, py::arg("cuda_device") = 0,
+             py::arg("resize") = "letterbox", py::arg("layout") = "auto",
+             py::arg("min_confidence") = 0.25f, py::arg("nms_iou") = 0.7f, py::arg("agnostic_nms") = false,
+             py::arg("max_det") = 300, py::arg("mask_threshold") = 0.5f,
+             py::arg("classes") = std::vector<int>{}, py::arg("names") = std::vector<std::string>{},
+             py::arg("imgsz") = 0)
+        .def("detect", &PyYoloModel::detect, py::arg("image"), py::arg("size") = 0,
+             "Runs the model on a BGR uint8 image. size sets the input size of dynamic-input models.")
+        .def_property_readonly("names", [](const PyYoloModel& m) { return m.model().names(); })
+        .def_property_readonly("task", [](const PyYoloModel& m) { return toString(m.model().task()); })
+        .def_property_readonly("layout", [](const PyYoloModel& m) { return toString(m.model().layout()); })
+        .def_property_readonly("dynamic_input", [](const PyYoloModel& m) { return m.model().dynamicInput(); })
+        .def_property_readonly("input_size", [](const PyYoloModel& m) {
+            const auto s = m.model().inputSize();
+            return py::make_tuple(s.width, s.height);
+        });
 
     py::class_<CoreConfig>(m, "CoreConfig")
         .def(py::init<>())
