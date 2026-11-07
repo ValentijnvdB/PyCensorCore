@@ -16,7 +16,7 @@
 enum class ResizeMode {
     Letterbox,  // keep aspect ratio, pad to the input size (Ultralytics default)
     Stretch,    // resize to the input size, ignoring aspect ratio
-    Rect,       // keep aspect ratio, round each side up to a multiple of 32 (dynamic-input models only)
+    Rect,       // keep aspect ratio, pad only to a multiple of 32 (dynamic-input models only)
 };
 
 /** Output tensor layout of a YOLO export. */

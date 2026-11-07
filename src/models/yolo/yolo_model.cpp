@@ -39,10 +39,6 @@ std::vector<float> toCHW(const cv::Mat& sized) {
     return data;
 }
 
-int roundUp32(const int v) {
-    return (v + 31) / 32 * 32;
-}
-
 } // namespace
 
 // ============================================================================
@@ -224,18 +220,13 @@ PreparedInput YoloModel::prepare(const cv::Mat& image, const int requestedSize) 
     if (_dynamic) {
         const int target = requestedSize > 0 ? requestedSize : std::max(W, H);
         if (_options.resize == ResizeMode::Rect) {
-            // Longest side -> target, keep aspect ratio, round both sides up to a multiple of 32.
-            if (image.cols > image.rows) {
-                const float scale = static_cast<float>(image.cols) / static_cast<float>(target);
-                W = target;
-                H = static_cast<int>(static_cast<float>(image.rows) / scale);
-            } else {
-                const float scale = static_cast<float>(image.rows) / static_cast<float>(target);
-                W = static_cast<int>(static_cast<float>(image.cols) / scale);
-                H = target;
-            }
-            W = roundUp32(W);
-            H = roundUp32(H);
+            // Like Ultralytics' LetterBox(auto=True): fit in target x target, then
+            // pad (not stretch) only up to the next multiple of 32.
+            const float r    = std::min(static_cast<float>(target) / image.rows, static_cast<float>(target) / image.cols);
+            const int   newW = static_cast<int>(std::round(image.cols * r));
+            const int   newH = static_cast<int>(std::round(image.rows * r));
+            W = newW + (target - newW) % 32;
+            H = newH + (target - newH) % 32;
         } else {
             W = H = target;
         }
@@ -244,7 +235,7 @@ PreparedInput YoloModel::prepare(const cv::Mat& image, const int requestedSize) 
 
     // ------------------------------------ resize ------------------------------------
     cv::Mat sized;
-    if (_options.resize == ResizeMode::Letterbox) {
+    if (_options.resize == ResizeMode::Letterbox || _options.resize == ResizeMode::Rect) {
         const float r    = std::min(static_cast<float>(H) / image.rows, static_cast<float>(W) / image.cols);
         const int   newW = static_cast<int>(std::round(image.cols * r));
         const int   newH = static_cast<int>(std::round(image.rows * r));
