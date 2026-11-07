@@ -420,8 +420,8 @@ void VideoPipeline::applyCensor(
 
             }
             if (pr.eyes.has_value()) {
-                for (const auto &eye: pr.eyes.value()) {
-                    if (job.config.features_to_censor.find(eye.label) == job.config.features_to_censor.end()) continue;
+                for (const auto &eye: filterEyes(pr.eyes.value(), job.config.features_to_censor)) {
+                    if (eye.eyeShape.empty()) continue;
                     live_boxes.push_back(convertEyes(eye, bodies, frame_ts, job.config));
                 }
             }

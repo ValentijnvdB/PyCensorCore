@@ -101,6 +101,7 @@ Eye postprocessED(
     const DetectorOutput& raw,
     const cv::Rect&       faceRect,
     const std::string&    label,
+    const float           score,
     float                 wFraction,
     float                 hFraction)
 {
@@ -131,6 +132,7 @@ Eye postprocessED(
 
     Eye result;
     result.label = label;
+    result.score = score;
 
     if (detectedEyes == 0) {
         // Empty eyeShape, caller can decide what to do.

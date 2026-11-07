@@ -18,6 +18,14 @@ bool requiresBodySegmentation(const std::vector<Detection>& features, std::map<s
     return false;
 }
 
+static const char* const EYE_LABELS[] = {"EYES_FEMALE", "EYES_MALE"};
+
+bool wantsEyes(const CensorConfig& config) {
+    for (const auto* label : EYE_LABELS)
+        if (config.features_to_censor.count(label)) return true;
+    return false;
+}
+
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
@@ -85,20 +93,29 @@ static cv::Rect boxToRect(const std::array<float, 4>& box) {
     return {x, y, w, h};
 }
 
+// Faces below this score are not worth running the landmark model on; the
+// eyes inherit the face score and are filtered by min_probability later.
+// Kept independent of the censor config so cached eyes stay valid.
+static constexpr float EYE_MIN_FACE_SCORE = 0.05f;
+
 // Collects FaceCrops from a set of face detections for a given eye label.
 static void collectFaceCrops(
     const std::shared_ptr<Job>&   job,
     const std::vector<Detection>& faces,
     const std::string&            eyeLabel,
     std::vector<FaceCrop>&        cropsOut,
-    std::vector<std::string>&     labelsOut)
+    std::vector<std::string>&     labelsOut,
+    std::vector<float>&           scoresOut)
 {
+    const cv::Rect imageRect({0, 0}, job->image.size());
     for (const auto& f : faces) {
-        cv::Rect rect = boxToRect(f.box);
+        if (f.score < EYE_MIN_FACE_SCORE) continue;
+        const cv::Rect rect = boxToRect(f.box) & imageRect;
         if (rect.empty()) continue;
 
         cropsOut.push_back(preprocessFaceCrop(job->image(rect), rect));
         labelsOut.push_back(eyeLabel);
+        scoresOut.push_back(f.score);
     }
 }
 
@@ -111,9 +128,10 @@ void ImageDetector::detectEyes(std::shared_ptr<Job>& job, ImageDetectionOutput &
 
     std::vector<FaceCrop>    croppedFaces;
     std::vector<std::string> labels;
+    std::vector<float>       scores;
 
-    collectFaceCrops(job, f_faces, "EYES_FEMALE", croppedFaces, labels);
-    collectFaceCrops(job, m_faces, "EYES_MALE",   croppedFaces, labels);
+    collectFaceCrops(job, f_faces, "EYES_FEMALE", croppedFaces, labels, scores);
+    collectFaceCrops(job, m_faces, "EYES_MALE",   croppedFaces, labels, scores);
 
     std::vector<Eye> result;
     if (!croppedFaces.empty()) {
@@ -129,7 +147,7 @@ void ImageDetector::detectEyes(std::shared_ptr<Job>& job, ImageDetectionOutput &
             // Non-fatal: continue without eye detections.
         } else {
             for (size_t i = 0; i < edResult.outputs.size(); ++i) {
-                result.push_back(postprocessED(edResult.outputs[i], croppedFaces[i].faceRect, labels[i]));
+                result.push_back(postprocessED(edResult.outputs[i], croppedFaces[i].faceRect, labels[i], scores[i]));
             }
         }
     }

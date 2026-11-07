@@ -59,6 +59,18 @@ static py::dict detectionToDict(const Detection& d) {
     return out;
 }
 
+static py::dict eyeToDict(const Eye& e) {
+    py::list shape;
+    for (const auto& p : e.eyeShape)
+        shape.append(py::make_tuple(p.x, p.y));
+
+    py::dict out;
+    out["label"] = e.label;
+    out["score"] = e.score;
+    out["shape"] = shape;
+    return out;
+}
+
 static py::dict bodyToDict(const Body& d) {
     py::list shape;
     for (const auto& c : d.bodyShape) {
@@ -95,6 +107,11 @@ static py::object processedResultToDict(const ProcessedResult& r) {
     for (const auto& d : r.bodies)
         bodies.append(bodyToDict(d));
     out["bodies"] = bodies;
+
+    py::list eyes;
+    for (const auto& e : r.eyes)
+        eyes.append(eyeToDict(e));
+    out["eyes"] = eyes;
 
     return out;
 }

@@ -7,7 +7,7 @@ bool ParallelAnalyzer::analyze(std::shared_ptr<Job>& job, ImageDetectionOutput& 
     // only run body segmentation if (bodies is empty OR override is true) AND override is not false
     const bool need_bodies = (!detection.bodies.has_value() || (job->config.has_body_seg_override && job->config.body_seg_override))
                                  && !(job->config.has_body_seg_override && !job->config.body_seg_override);
-    const bool need_eyes = !detection.eyes.has_value();
+    const bool need_eyes = !detection.eyes.has_value() && wantsEyes(job->config);
 
     // Submit both requests before waiting on either.
     Pending features, bodies;

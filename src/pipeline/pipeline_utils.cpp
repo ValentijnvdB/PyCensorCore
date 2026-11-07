@@ -20,6 +20,19 @@ std::vector<Detection> filterFeatures(
     return result;
 }
 
+std::vector<Eye> filterEyes(
+    const std::vector<Eye>& eyes,
+    const std::map<std::string, CensorBox>& featuresToCensor)
+{
+    std::vector<Eye> result;
+    for (const auto& e : eyes) {
+        const auto it = featuresToCensor.find(e.label);
+        if (it == featuresToCensor.end() || e.score < it->second.min_probability) continue;
+        result.push_back(e);
+    }
+    return result;
+}
+
 std::vector<Body> filterBodies(const std::vector<Body>& bodies, const float confThreshold)
 {
     std::vector<Body> result;
@@ -34,7 +47,7 @@ Box convertEyes(const Eye& eye, const std::vector<Body> &bodies, const double ti
     return toBox(
         eye.eyeShape,
         eye.label,
-        1.0f,
+        eye.score,
         bodies,
         timestamp,
         config

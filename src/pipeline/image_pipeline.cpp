@@ -250,7 +250,7 @@ void ImagePipeline::processOne(std::shared_ptr<Job>& job)
     // --- Step 3: Run detection models if required ---
     const bool need_features = !detection.features.has_value();
     const bool need_bodies   = !detection.bodies.has_value();
-    const bool need_eyes     = !detection.eyes.has_value();
+    const bool need_eyes     = !detection.eyes.has_value() && wantsEyes(job->config);
 
     if (need_features || need_bodies || need_eyes) {
 
@@ -326,8 +326,8 @@ void ImagePipeline::processOne(std::shared_ptr<Job>& job)
     }
 
     // convert eyes
-    for (const auto &eye: detection.eyes.value()) {
-        if (job->config.features_to_censor.find(eye.label) == job->config.features_to_censor.end()) continue;
+    for (const auto &eye: filterEyes(detection.eyes.value_or(std::vector<Eye>{}), job->config.features_to_censor)) {
+        if (eye.eyeShape.empty()) continue;
         boxes.emplace_back(convertEyes(eye, detection.bodies.value(), job->timestamp, job->config));
     }
 

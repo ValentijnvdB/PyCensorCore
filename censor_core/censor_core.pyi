@@ -17,13 +17,18 @@ class DetectionDict:
     """Shape of a single detection returned in Job.result["features"]."""
     label: str
     score: float
-    box: tuple[int, int, int, int]  # x1, y1, x2, y2
-    timestamp: float
+    box: tuple[float, float, float, float]  # x, y, width, height (image pixels)
 
 class BodyDict:
     """Shape of a single body detection returned in Job.result["bodies"]."""
-    shape: list[tuple[float, float]]  # polygon contour points
+    shape: list[tuple[int, int]]  # polygon contour points
     score: float
+
+class EyeDict:
+    """Shape of a single eye region returned in Job.result["eyes"]."""
+    label: str                    # e.g. "EYES_FEMALE"
+    score: float                  # score of the face the eyes were found in
+    shape: list[tuple[int, int]]  # polygon; empty if no eyes were found in the face
 
 class ProcessedResultDict:
     """Shape of Job.result once a job has completed successfully."""
@@ -31,6 +36,7 @@ class ProcessedResultDict:
     output_path: str | None
     features: list[dict[str, Any]]         # list of DetectionDict-shaped dicts
     bodies: list[dict[str, Any]]           # list of BodyDict-shaped dicts
+    eyes: list[dict[str, Any]]             # list of EyeDict-shaped dicts
 
 # ── CoreConfig ────────────────────────────────────────────────────────────────
 
@@ -162,7 +168,7 @@ class Job:
         """
         ``None`` until the job completes.  On success contains a
         :class:`ProcessedResultDict`-shaped dict with keys
-        ``image``, ``output_path``, ``features``, and ``bodies``.
+        ``image``, ``output_path``, ``features``, ``bodies`` and ``eyes``.
         """
         ...
 

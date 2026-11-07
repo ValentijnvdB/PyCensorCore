@@ -17,6 +17,14 @@ std::vector<Detection> filterFeatures(
     std::map<std::string, CensorBox>& featuresToCensor);
 
 /**
+ * Filter eyes: keeps eyes whose label is censored and whose (face) score
+ * reaches that label's min_probability.
+ */
+std::vector<Eye> filterEyes(
+    const std::vector<Eye>& eyes,
+    const std::map<std::string, CensorBox>& featuresToCensor);
+
+/**
  * Filter bodies Removes a body if its score is <= confThreshold
  * @param bodies vector of Body
  * @param confThreshold the threshold to use

@@ -19,6 +19,7 @@
  * @param faceRect   The face crop's position in the original image, used
  *                   to remap normalized landmark coords to image space.
  * @param label      Label string forwarded to the Eyes result.
+ * @param score      Score of the face, forwarded to the Eyes result.
  * @param wFraction  Canonical width of the eye box as a fraction of
  *                   faceRect.width (default: EYE_BOX_W_FRACTION = 0.80).
  * @param hFraction  Canonical height of the eye box as a fraction of
@@ -28,6 +29,7 @@ Eye postprocessED(
     const DetectorOutput& raw,
     const cv::Rect&       faceRect,
     const std::string&    label,
+    float                 score,
     float                 wFraction = 0.80f,
     float                 hFraction = 0.18f);
 

@@ -53,6 +53,9 @@ protected:
     DetectionWorkers  _workers;
 };
 
+/** True if the config censors any eye label, i.e. eye detection is worth running. */
+bool wantsEyes(const CensorConfig& config);
+
 bool requiresBodySegmentation(const std::vector<Detection>& features, std::map<std::string, CensorBox>& featuresToCensor);
 
 #endif //CENSORCORE_DETECTION_H

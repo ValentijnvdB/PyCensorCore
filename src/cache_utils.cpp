@@ -2,10 +2,10 @@
 
 
 constexpr uint32_t IMG_CACHE_MAGIC    = 0x56494D47u;
-constexpr uint32_t IMG_CACHE_VERSION  = 2u;
+constexpr uint32_t IMG_CACHE_VERSION  = 3u;  // 3: Eye.score; bodies are people only
 
 constexpr uint32_t VID_CACHE_MAGIC    = 0x56434348u;
-constexpr uint32_t VID_CACHE_VERSION  = 2u;
+constexpr uint32_t VID_CACHE_VERSION  = 3u;
 
 // ── RAII FILE guard ───────────────────────────────────────────────────────────
 
@@ -49,6 +49,7 @@ static void writeBody(std::FILE *f, const Body &b) {
 
 static void writeEye(std::FILE *f, const Eye &e) {
     writeString(f, e.label);
+    writeRaw(f, e.score);
     auto n = static_cast<uint32_t>(e.eyeShape.size());
     writeRaw(f, n);
     for (const auto &pt : e.eyeShape) {
@@ -94,6 +95,7 @@ static bool readBody(std::FILE *f, Body &b) {
 
 static bool readEye(std::FILE *f, Eye &e) {
     if (!readString(f, e.label)) return false;
+    if (!readRaw(f, e.score)) return false;
     uint32_t n = 0;
     if (!readRaw(f, n)) return false;
     e.eyeShape.resize(n);

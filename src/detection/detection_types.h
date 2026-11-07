@@ -24,6 +24,7 @@ struct Body {
 struct Eye {
     std::vector<cv::Point> eyeShape;
     std::string label;
+    float score = 0.f;  // score of the face the eyes were found in
 };
 
 struct DetectorOutput {

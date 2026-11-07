@@ -5,7 +5,7 @@ bool SequentialAnalyzer::analyze(std::shared_ptr<Job>& job, ImageDetectionOutput
 
     const bool need_features = !detection.features.has_value();
     const bool need_bodies   = !detection.bodies.has_value();
-    const bool need_eyes     = !detection.eyes.has_value();
+    const bool need_eyes     = !detection.eyes.has_value() && wantsEyes(job->config);
 
     if (need_features) {
         auto pending = submitFeatures(*job);
