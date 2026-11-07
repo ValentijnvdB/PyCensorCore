@@ -9,13 +9,13 @@
 
 std::vector<Detection> filterFeatures(
     const std::vector<Detection>& features,
-    std::map<std::string, CensorBox>& featuresToCensor)
+    const std::map<std::string, CensorBox>& featuresToCensor)
 {
     std::vector<Detection> result;
-    for (auto& f : features) {
-        if (featuresToCensor.find(f.label) == featuresToCensor.end()) continue;
-        if (f.score < featuresToCensor[f.label].min_probability)      continue;
-        result.emplace_back(f);
+    for (const auto& f : features) {
+        const auto it = featuresToCensor.find(f.label);
+        if (it == featuresToCensor.end() || f.score < it->second.min_probability) continue;
+        result.push_back(f);
     }
     return result;
 }

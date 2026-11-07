@@ -102,18 +102,6 @@ static CensorBox              mergeCensorBox(const CensorBox& base, const json& 
 
 // -------------------------------------- Helpers --------------------------------------
 
-float getMinProbability(const std::map<std::string, CensorBox>& map) {
-    if (map.empty()) return 1.0f;
-
-    float min = std::numeric_limits<float>::max();
-    for (const auto& [key, value] : map) {
-        if (value.min_probability < min) {
-            min = value.min_probability;
-        }
-    }
-    return min;
-}
-
 bool anyRequireBodySeg(const std::map<std::string, CensorBox>& map) {
     if (map.empty()) return false;
 

@@ -57,8 +57,8 @@ class CoreConfig:
     nudenet_path: str
     hd_model: str
     ed_model: str
-    nudenet_min_confidence: float
-    hd_min_confidence: float
+    nudenet_min_confidence: float  # model score floor (default 0.05); keep <= every min_probability
+    hd_min_confidence: float       # model score floor (default 0.05)
 
     def __init__(self) -> None: ...
 

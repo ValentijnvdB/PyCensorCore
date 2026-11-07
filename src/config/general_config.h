@@ -24,8 +24,10 @@ struct CoreConfig {
     std::string nudenet_path            = "./models/640m.onnx";
     std::string hd_model                = "./models/yolo/yolo26n-seg.onnx";
     std::string ed_model                = "./models/pfld.onnx";
-    float       nudenet_min_confidence  = 0.0;
-    float       hd_min_confidence       = 0.0;
+    // Model-level score floors. Detections below these are dropped before
+    // caching and filtering, so keep them at or below every min_probability.
+    float       nudenet_min_confidence  = 0.05f;
+    float       hd_min_confidence       = 0.05f;
 };
 
 #endif

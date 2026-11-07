@@ -14,7 +14,7 @@
  */
 std::vector<Detection> filterFeatures(
     const std::vector<Detection>& features,
-    std::map<std::string, CensorBox>& featuresToCensor);
+    const std::map<std::string, CensorBox>& featuresToCensor);
 
 /**
  * Filter eyes: keeps eyes whose label is censored and whose (face) score
