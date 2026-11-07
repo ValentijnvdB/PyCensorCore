@@ -41,3 +41,8 @@ build-system.requires = [
     "onnxruntime>=1.18"
 ]
 cmake.args = ["-DENABLE_CUDA=OFF"]
+
+# ###################################### pytest ######################################
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
