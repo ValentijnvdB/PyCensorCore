@@ -108,7 +108,8 @@ class Job:
         ``None``: every model runs and the detections are returned without
         censoring.
     size:
-        Input size for dynamic-input models (default: 640).
+        Input size for dynamic-input models. 0 (default): each model's own
+        size (`imgsz` in pipeline.yml, else the model metadata, else 640).
     timestamp:
         Caller-supplied timestamp (e.g. video frame time in seconds).
     early_exit:
@@ -129,7 +130,7 @@ class Job:
         output_path: str | None = None,
         cache_base_dir: str | None = None,
         config: dict[str, Any] | None = None,
-        size: int = 640,
+        size: int = 0,
         timestamp: float = 0.0,
         early_exit: bool = False,
         override_cache: bool = False,
@@ -373,8 +374,8 @@ class VideoJob:
     job_id:
         Unique identifier.  Auto-generated (UUID4) when left empty.
     size:
-        Inference input size passed to the underlying :class:`ImagePipeline`
-        (default: 640).
+        Input size for dynamic-input models. 0 (default): each model's own
+        size (``imgsz`` in pipeline.yml, else the model metadata, else 640).
     early_exit:
         When ``True`` the pipeline stops after detection (no censoring written).
     override_cache:
@@ -393,7 +394,7 @@ class VideoJob:
         cache_base_dir: str | None = None,
         config: dict[str, Any] | None = None,
         job_id: str = "",
-        size: int = 640,
+        size: int = 0,
         early_exit: bool = False,
         override_cache: bool = False,
         skip_existing: bool = False,

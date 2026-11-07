@@ -90,13 +90,11 @@ static void runCommand(const std::string &cmd) {
 //  Public cache API
 // ------------------------------------------------------------------------
 
+// The input size is part of each model's cache fingerprint, so it is not in the file name.
 std::filesystem::path videoCachePath(
         const std::filesystem::path &video_path,
-        const int size,
         const std::filesystem::path &cache_base_dir) {
-    const std::string stem = video_path.stem().string()
-                     + "_" + std::to_string(size)
-                     + ".bin";
+    const std::string stem = video_path.stem().string() + ".bin";
     return cache_base_dir / stem;
 }
 
@@ -196,7 +194,7 @@ void VideoPipeline::submitImpl(VideoJob &job, const std::filesystem::path &avi_p
     std::filesystem::path cache_path;
 
     if (job.use_cache && job.cache_base_dir.has_value()) {
-        cache_path = videoCachePath(job.video_path, job.size, *job.cache_base_dir);
+        cache_path = videoCachePath(job.video_path, *job.cache_base_dir);
         if (!job.override_cache) cache = readVideoCache(cache_path);
     }
 

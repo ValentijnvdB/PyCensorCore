@@ -14,11 +14,10 @@
 
 /**
  * Derive the cache file path for a given video path and detection size.
- * e.g. <cache_base_dir>/<stem>_<size>.bin
+ * e.g. <cache_base_dir>/<stem>.bin
  */
 std::filesystem::path videoCachePath(
     const std::filesystem::path &video_path,
-    int size,
     const std::filesystem::path &cache_base_dir);
 
 // -------------------------------- Frame sampling --------------------------------

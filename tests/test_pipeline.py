@@ -230,6 +230,27 @@ def test_cache_key_includes_input_size_for_dynamic_models(cc, pipeline_config, i
     assert result["cached_models"] == ["people"]
 
 
+def test_size_defaults_to_model_input_size(cc, pipeline_config, images_dir, tmp_path) -> None:
+    image = _image(images_dir)
+    nudenet = pipeline_config["models"][0]
+    with cc.ImagePipeline(models=[nudenet], max_workers=1) as p:
+        default = _run(p, cc, image)["detections"]
+        explicit = _run(p, cc, image, size=640)["detections"]
+    assert default == explicit  # NudeNet has no imgsz metadata: 640
+
+    # imgsz in the pipeline config now applies to whole-image runs too.
+    with cc.ImagePipeline(models=[{**nudenet, "imgsz": 320}], max_workers=1) as p:
+        small = _run(p, cc, image)["detections"]
+        assert small == _run(p, cc, image, size=320)["detections"]
+    assert small != default
+
+    # size=0 and the model's own size share one cache entry.
+    cache = str(tmp_path / "cache")
+    with cc.ImagePipeline(models=[nudenet], max_workers=1) as p:
+        p.submit(cc.Job(image=image, cache_base_dir=cache)).wait()
+        assert p.submit(cc.Job(image=image, cache_base_dir=cache, size=640)).wait().result["cached_models"] == ["nudenet"]
+
+
 def test_example_pipeline_yml_loads(cc, pipeline_config) -> None:
     example = Path(__file__).resolve().parent.parent / "examples" / "pipeline.yml"
     p = cc.ImagePipeline.from_yaml(str(example), max_workers=1)

@@ -15,7 +15,7 @@ struct VideoJob {
     std::filesystem::path                   output_path;
     std::optional<std::filesystem::path>    avi_path;           // if absent, a temp path is derived
     std::optional<std::filesystem::path>    cache_base_dir;
-    int                                     size            = 640;
+    int                                     size            = 0;  // 0 = each model's own input size
     double                                  censor_fps      = 15;
     std::optional<CensorConfig>             config;     // required unless early_exit
 

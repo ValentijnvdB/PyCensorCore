@@ -10,7 +10,7 @@ def test_import(cc) -> None:
 def test_job_defaults(cc) -> None:
     job = cc.Job()
     assert job.job_id  # auto-generated uuid
-    assert job.size == 640
+    assert job.size == 0  # each model's own input size
     assert job.use_cache is True
     assert job.result is None
     assert job.cancelled is False

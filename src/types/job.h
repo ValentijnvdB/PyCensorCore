@@ -25,7 +25,7 @@ struct Job {
     std::string job_id;
     cv::Mat image;                                      // pre-loaded image
     std::optional<std::filesystem::path> input_path;   // or load from disk on the worker thread
-    int size                                        = 640;
+    int size                                        = 0;  // input size for dynamic models; 0 = the model's own (imgsz)
     double timestamp                                = 0.0;
     std::optional<std::filesystem::path> outputPath;
     std::optional<std::filesystem::path> cacheBaseDir;

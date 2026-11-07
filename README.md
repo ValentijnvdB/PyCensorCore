@@ -86,7 +86,7 @@ Class names, input size and output layout are read from the model's metadata.
 | `label_prefix` | | prepended to every class name not in `labels` |
 | `min_confidence` | `0.25` | score floor; keep it at or below every `min_probability` |
 | `resize` | `letterbox` | `letterbox`, `stretch`, or `rect` (keep aspect ratio, pad to a multiple of 32; dynamic-input models only) |
-| `imgsz` | model metadata, else 640 | input size of dynamic-input models when run as a cascade or via `YoloModel.detect()`; whole-image runs use `Job.size` (default 640) |
+| `imgsz` | model metadata, else 640 | input size of dynamic-input models; a job's `size` overrides it for whole-image runs |
 | `nms_iou` | `0.7` | NMS overlap threshold (YOLOv8/v11 layout) |
 | `agnostic_nms` | `false` | NMS across classes instead of per class |
 | `max_det` | `300` | maximum detections per image; `0` = no limit |

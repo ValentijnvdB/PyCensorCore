@@ -34,6 +34,7 @@ struct ModelGraph::Stage {
     std::vector<std::string>           parents;     // stages whose detections it needs
     std::string                        baseFingerprint;
     bool                               dynamicInput = false;  // result depends on the job's input size
+    int                                defaultSize  = 0;      // input size when the job asks for none
 };
 
 struct ModelGraph::Pending {
@@ -118,6 +119,7 @@ ModelGraph::ModelGraph(const PipelineConfig& config, const bool parallel) : _par
         s->run_on       = m.run_on;
         s->crop_padding = m.crop_padding;
         s->dynamicInput = model.dynamicInput() && m.run_on.empty();
+        s->defaultSize  = std::max(model.inputSize().width, model.inputSize().height);
 
         const auto& o = model.options();
         std::ostringstream fp;
@@ -221,7 +223,7 @@ const ModelGraph::Stage& ModelGraph::stage(const std::string& name) const {
 
 std::string ModelGraph::fingerprint(const Stage& s, const int size) const {
     std::string text = s.baseFingerprint;
-    if (s.dynamicInput) text += "|size=" + std::to_string(size);
+    if (s.dynamicInput) text += "|size=" + std::to_string(size > 0 ? size : s.defaultSize);
     for (const auto& p : s.parents) text += "|" + fingerprint(stage(p), size);
     return hex(fnv(text));
 }
