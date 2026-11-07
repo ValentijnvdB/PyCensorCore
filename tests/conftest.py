@@ -99,8 +99,8 @@ def workdir(tmp_path_factory: pytest.TempPathFactory, models_dir: Path) -> Path:
     """
     Run everything from a scratch directory with a ``models`` symlink.
 
-    v1 resolves some paths relative to the CWD (e.g. ./models/pfld.onnx,
-    ./data/stickers), so tests must not depend on where pytest is started.
+    Some paths are relative to the CWD (e.g. ./data/stickers), so tests must
+    not depend on where pytest is started.
     """
     d = tmp_path_factory.mktemp("cwd")
     (d / "models").symlink_to(models_dir, target_is_directory=True)
@@ -111,23 +111,40 @@ def workdir(tmp_path_factory: pytest.TempPathFactory, models_dir: Path) -> Path:
 
 
 @pytest.fixture(scope="session")
-def core_config(cc, workdir: Path, models_dir: Path):
-    """CPU-only model configuration shared by all pipelines in the session."""
-    flags = cc.CoreConfig()
-    flags.nudenet_path = str(models_dir / "640m.onnx")
-    flags.hd_model = str(models_dir / "yolo" / "yolo26n-seg.onnx")
-    flags.ed_model = str(models_dir / "pfld.onnx")
-    flags.nn_gpu_enabled = False
-    flags.hd_gpu_enabled = False
-    flags.ed_gpu_enabled = False
-    return flags
+def pipeline_config(workdir: Path, models_dir: Path) -> dict:
+    """CPU pipeline equivalent to the v1 setup: NudeNet, person segmentation as BODY, eye landmarks."""
+    return {
+        "models": [
+            {
+                "name": "nudenet",
+                "path": str(models_dir / "640m.onnx"),
+                "resize": "rect",
+                "agnostic_nms": True,
+                "nms_iou": 0.75,
+                "max_det": 0,
+                "min_confidence": 0.05,
+            },
+            {
+                "name": "people",
+                "path": str(models_dir / "yolo" / "yolo26n-seg.onnx"),
+                "resize": "stretch",
+                "classes": ["person"],
+                "labels": {"person": "BODY"},
+                "min_confidence": 0.05,
+            },
+        ],
+        "landmarks": {
+            "path": str(models_dir / "pfld.onnx"),
+            "run_on": {"FACE_FEMALE": "EYES_FEMALE", "FACE_MALE": "EYES_MALE"},
+        },
+    }
 
 
 @pytest.fixture(scope="session")
-def pipelines(cc, core_config):
+def pipelines(cc, pipeline_config):
     """One sequential ('s') and one parallel ('p') pipeline for the whole session."""
-    seq = cc.ImagePipeline(core_config, max_workers=2, mode="s")
-    par = cc.ImagePipeline(core_config, max_workers=2, mode="p")
+    seq = cc.ImagePipeline(**pipeline_config, max_workers=2, mode="s")
+    par = cc.ImagePipeline(**pipeline_config, max_workers=2, mode="p")
     seq.start()
     par.start()
     yield {"s": seq, "p": par}

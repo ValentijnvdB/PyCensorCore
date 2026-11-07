@@ -45,7 +45,7 @@ Box createBox(
     box.score = score;
     box.censor_priority = getCensorStylePriority(censor_style);
     // -------------------- SHAPE --------------------
-    if (shape == DEFAULT) {
+    if (shape == DEFAULT || shape == MASK) {
         box.polygon = points;
         return box;
     }

@@ -37,7 +37,10 @@ struct YoloOptions {
     int                      max_det         = 300;    // 0 = no limit
     float                    mask_threshold  = 0.5f;
     std::vector<int>         classes;                  // keep only these class ids; empty keeps all
+    std::vector<std::string> class_names;              // keep only these classes, by (model or output) name
     std::vector<std::string> names;                    // overrides the class names in the model
+    std::map<std::string, std::string> label_map;      // model name -> output label
+    std::string              label_prefix;             // prepended to names not in label_map
     int                      imgsz           = 0;      // input size if the model doesn't fix it; 0 = metadata or 640
 };
 
@@ -79,8 +82,14 @@ public:
     [[nodiscard]] cv::Size   inputSize() const { return _inputSize; }  // fixed or default size
     [[nodiscard]] const YoloOptions& options() const { return _options; }
 
-    /** Name for a class id; falls back to "class_<id>" when the model has no names. */
+    /** Output label for a class id; falls back to "class_<id>" when the model has no names. */
     [[nodiscard]] std::string label(int classId) const;
+
+    /** Every label this model can output (after the class filter and renaming); empty if unknown. */
+    [[nodiscard]] std::vector<std::string> outputLabels() const;
+
+    /** Number of classes, from the names or the output shape; 0 if unknown. */
+    [[nodiscard]] int numClasses() const { return _numClasses; }
 
 private:
     struct Candidate {
@@ -97,7 +106,8 @@ private:
 
     YoloOptions              _options;
     std::string              _modelName;
-    std::vector<std::string> _names;
+    std::vector<std::string> _names;       // output labels, indexed by class id
+    int                      _numClasses = 0;
     YoloLayout               _layout   = YoloLayout::V8;
     int                      _numMasks = 0;
     bool                     _dynamic  = false;

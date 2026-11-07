@@ -1,5 +1,7 @@
 #include "yolo_model.h"
 
+#include "../../config/config_utils.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -191,6 +193,37 @@ YoloModel::YoloModel(const OnnxSession& session, YoloOptions options)
         fail("end2end output should have " + std::to_string(6 + nm) + " values per row, got " + std::to_string(d2));
     }
 
+    // ------------------------------------ labels ------------------------------------
+    _numClasses = nc > 0 ? static_cast<int>(nc)
+                : (_layout == YoloLayout::V8 && d1 > 0) ? static_cast<int>(d1 - 4 - nm) : 0;
+    if (_names.empty())
+        for (int i = 0; i < _numClasses; ++i) _names.push_back("class_" + std::to_string(i));
+
+    const std::vector<std::string> modelNames = _names;
+    for (const auto& [from, _] : _options.label_map)
+        if (std::find(modelNames.begin(), modelNames.end(), from) == modelNames.end())
+            fail("labels: the model has no class '" + from + "'" + didYouMean(from, modelNames));
+    for (auto& name : _names) {
+        const auto it = _options.label_map.find(name);
+        name = it != _options.label_map.end() ? it->second : _options.label_prefix + name;
+    }
+
+    // Classes may be given by model name or by output label.
+    const auto indexOf = [](const std::vector<std::string>& v, const std::string& x) {
+        const auto it = std::find(v.begin(), v.end(), x);
+        return it == v.end() ? -1 : static_cast<int>(it - v.begin());
+    };
+    for (const auto& wanted : _options.class_names) {
+        int id = indexOf(modelNames, wanted);
+        if (id < 0) id = indexOf(_names, wanted);
+        if (id < 0) {
+            auto all = modelNames;
+            all.insert(all.end(), _names.begin(), _names.end());
+            fail("classes: the model has no class '" + wanted + "'" + didYouMean(wanted, all));
+        }
+        _options.classes.push_back(id);
+    }
+
     std::cout << "[" << _modelName << "] YOLO " << toString(task()) << ", " << toString(_layout) << " layout, "
               << (_names.empty() ? std::string("unnamed") : std::to_string(_names.size())) << " classes, input "
               << (_dynamic ? "dynamic" : std::to_string(_inputSize.width) + "x" + std::to_string(_inputSize.height))
@@ -200,6 +233,13 @@ YoloModel::YoloModel(const OnnxSession& session, YoloOptions options)
 std::string YoloModel::label(const int classId) const {
     if (classId >= 0 && classId < static_cast<int>(_names.size())) return _names[classId];
     return "class_" + std::to_string(classId);
+}
+
+std::vector<std::string> YoloModel::outputLabels() const {
+    std::vector<std::string> labels;
+    for (int i = 0; i < static_cast<int>(_names.size()); ++i)
+        if (classAllowed(i)) labels.push_back(_names[i]);
+    return labels;
 }
 
 bool YoloModel::classAllowed(const int classId) const {

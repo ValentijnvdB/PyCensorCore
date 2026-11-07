@@ -5,17 +5,12 @@
 
 #include <opencv2/imgcodecs.hpp>
 
-#include "pipeline_utils.h"
-
-
-#include "../draw/draw.h"
-#include "../censor.h"
-#include "../cache_utils.h"
+#include <iomanip>
+#include <sstream>
 
 #include "../box/box.h"
-
-#include "../detection/runner/parallel.h"
-#include "../detection/runner/sequential.h"
+#include "../cache_utils.h"
+#include "../censor.h"
 #include "../detection/process.h"
 
 
@@ -51,41 +46,12 @@ std::string hashImage(const cv::Mat& image) {
 // Lifecycle
 // ---------------------------------------------------------------------------
 
-ImagePipeline::ImagePipeline(CoreConfig config, const int max_workers, const char mode)
-    : _config(std::move(config)),
-      _max_workers(max_workers)
+ImagePipeline::ImagePipeline(const PipelineConfig& config, const int max_workers, const char mode)
+    : _max_workers(max_workers)
 {
-    // Options reproduce the v1 NudeNet v3 / human-segmentation behaviour.
-    YoloOptions features;
-    features.resize         = ResizeMode::Rect;
-    features.min_confidence = _config.nudenet_min_confidence;
-    features.nms_iou        = 0.75f;
-    features.agnostic_nms   = true;
-    features.max_det        = 0;  // v1 had no limit
-    _features_model = std::make_unique<YoloRunner>(
-        "NudeNet", _config.nudenet_path, Device{_config.nudenet_gpu_enabled, _config.nn_cuda_device_id}, features);
-
-    YoloOptions bodies;
-    bodies.resize         = ResizeMode::Stretch;
-    bodies.min_confidence = _config.hd_min_confidence;
-    bodies.classes        = {0};  // COCO 'person'
-    _bodies_model = std::make_unique<YoloRunner>(
-        "HumanDetection", _config.hd_model, Device{_config.hd_gpu_enabled, _config.hd_cuda_device_id}, bodies);
-
-    _ed_worker = std::make_unique<InferenceWorker>(std::make_unique<OnnxSession>(
-        _config.ed_model, Device{_config.ed_gpu_enabled, _config.ed_cuda_device_id}, "EyeDetection"));
-
-    const DetectionModels workers{_features_model.get(), _bodies_model.get(), _ed_worker.get()};
-
-    if (!(mode == 's' or mode == 'p')) {
-        std::cerr << "WARNING: mode should be s or p. Was" << mode << ". Falling back to 's'." << std::endl;
-    }
-
-    if (mode == 'p') {
-        _runner = std::make_unique<ParallelAnalyzer>(_config, workers);
-    } else {
-        _runner = std::make_unique<SequentialAnalyzer>(_config, workers);
-    }
+    if (mode != 's' && mode != 'p')
+        std::cerr << "WARNING: mode should be 's' or 'p', got '" << mode << "'. Using 's'." << std::endl;
+    _graph = std::make_unique<ModelGraph>(config, mode == 'p');
 }
 
 
@@ -103,9 +69,7 @@ void ImagePipeline::start() {
     for (int i = 0; i < _max_workers; ++i)
         _cpu_workers.emplace_back(&ImagePipeline::cpuWorker, this);
 
-    _features_model->start();
-    _bodies_model->start();
-    _ed_worker->start();
+    _graph->start();
 
     for (int i = 0; i < WRITE_WORKERS; ++i)
         _write_workers.emplace_back(&ImagePipeline::write_worker, this);
@@ -122,9 +86,7 @@ void ImagePipeline::stop() {
         if (t.joinable()) t.join();
     _cpu_workers.clear();
 
-    _features_model->stop();
-    _bodies_model->stop();
-    _ed_worker->stop();
+    _graph->stop();
 
     // Sentinel for each writer thread.
     for (int i = 0; i < WRITE_WORKERS; ++i)
@@ -209,7 +171,7 @@ void ImagePipeline::write_worker() {
                 if (!cv::imwrite(output_path.string(), std::get<cv::Mat>(data)))
                     std::cerr << "[writer] cv::imwrite failed: " << output_path << "\n";
             } else {
-                writeImageCache(output_path, std::get<ImageDetectionOutput>(data), _config);
+                writeImageCache(output_path, std::get<CacheEntries>(data));
             }
         } catch (const std::exception& e) {
             std::cerr << "[writer] failed to write " << output_path << ": " << e.what() << "\n";
@@ -247,120 +209,63 @@ void ImagePipeline::processOne(std::shared_ptr<Job>& job)
         }
     }
 
+    const CensorConfig* config = job->config ? &*job->config : nullptr;
+    if (config) _graph->validate(*config);
+
     // --- Step 2: check the cache ---
     std::optional<std::filesystem::path> cache_file;
-    if (job->useCache && job->cacheBaseDir.has_value()) {
+    if (job->useCache && job->cacheBaseDir.has_value())
         cache_file = *job->cacheBaseDir / hashImage(job->image);
-    }
 
-    ImageDetectionOutput detection;
-    if (!job->overrideCache) {
-        detection = readImageCache(cache_file, _config);
-    }
+    const auto fingerprints = _graph->fingerprints(job->size);
+    CacheEntries entries;
+    if (!job->overrideCache) entries = readImageCache(cache_file);
+    StageDetections detections = cachedDetections(entries, fingerprints);
+    std::vector<std::string> cached;
+    for (const auto& [stage, _] : detections) cached.push_back(stage);
 
     if (job->cancelled.load()) return;
 
-    // --- Step 3: Run detection models if required ---
-    const bool need_features = !detection.features.has_value();
-    const bool need_bodies   = !detection.bodies.has_value();
-    const bool need_eyes     = !detection.eyes.has_value() && wantsEyes(job->config);
+    // --- Step 3: run the models whose results are missing ---
+    const auto ran = _graph->run(*job, detections, _graph->plan(config), config);
+    if (job->cancelled.load()) return;
 
-    if (need_features || need_bodies || need_eyes) {
-
-        // run detection
-        const auto success = _runner->analyze(job, detection);
-
-        if (!success) {
-            job->success = false;
-            if (!job->error.has_value()) {
-                job->error = "Detection failed for unknown reasons.";
-            }
-            return;
-        }
-
-        // write to cache
-        if (cache_file.has_value()) {
-            _write_queue.push(WriteTask{
-                .data        = detection,
-                .output_path = cache_file.value(),
-            });
-        }
+    if (!ran.empty() && cache_file.has_value()) {
+        updateCache(entries, detections, fingerprints);
+        _write_queue.push(WriteTask{.data = std::move(entries), .output_path = *cache_file});
     }
 
-    // --- Step 4: early exit ---
-    if (job->earlyExit) {
+    // --- Step 4: detection only ---
+    if (job->earlyExit || !config) {
         job->result = ProcessedResult{
             .image       = job->image,
             .output_path = std::nullopt,
-            .features    = detection.features.value_or(std::vector<Detection>{}),
-            .bodies      = detection.bodies.value_or(std::vector<Body>{}),
-            .eyes        = detection.eyes.value_or(std::vector<Eye>{}),
+            .detections  = std::move(detections),
+            .stage_order = _graph->stageNames(),
+        .cached      = cached,
         };
         job->success = true;
         return;
     }
 
-    // --- Step 5: Filter features & bodies not in the censoring config/below threshold ---
-    auto features = filterFeatures(
-        detection.features.value_or(std::vector<Detection>{}), job->config.features_to_censor);
-    detection.features = features;
+    // --- Step 5: censor ---
+    std::vector<Box> boxes = buildBoxes(detections, _graph->stageNames(), job->timestamp, *config);
+    applyCensorBoxes(job->image, boxes, *config);
 
-    auto bodies = filterBodies(
-        detection.bodies.value_or(std::vector<Body>{}), job->config.body_conf_threshold);
-    detection.bodies = bodies;
-
-    if (job->cancelled.load()) return;
-
-    // --- Step 6: process detections into boxes ---
-    // At this point detection.features must be set,
-    // otherwise something has gone wrong
-    if (!detection.features.has_value()) {
-        job->success = false;
-        job->error   = "detection.features not set";
-        return;
-    }
-
-    // convert features
-    std::vector<Box> boxes;
-    for (const auto& detected : detection.features.value()) {
-        boxes.emplace_back(toBox(
-            detected,
-            detection.bodies.value(),
-            job->timestamp,
-            job->config));
-    }
-
-    // convert body to boxes if required
-    if (job->config.features_to_censor.find("FULL_BODY") != job->config.features_to_censor.end()
-        && detection.bodies.has_value()) {
-        for (const auto &body : detection.bodies.value()) {
-            boxes.push_back(convertBody(body, job->timestamp, job->config));
-        }
-    }
-
-    // convert eyes
-    for (const auto &eye: filterEyes(detection.eyes.value_or(std::vector<Eye>{}), job->config.features_to_censor)) {
-        if (eye.eyeShape.empty()) continue;
-        boxes.emplace_back(convertEyes(eye, detection.bodies.value(), job->timestamp, job->config));
-    }
-
-    // --- Step 7: apply censor ---
-    applyCensorBoxes(job->image, boxes, job->config);
-
-    // --- Step 8: hand off to writer ---
+    // --- Step 6: hand off to writer ---
     if (job->outputPath.has_value())
         _write_queue.push(WriteTask{
             .data        = job->image,
             .output_path = job->outputPath.value(),
         });
 
-    // --- Step 9: return result ---
+    // --- Step 7: return result ---
     job->result = ProcessedResult{
         .image       = std::move(job->image),
         .output_path = job->outputPath,
-        .features    = detection.features.value_or(std::vector<Detection>{}),
-        .bodies      = detection.bodies.value_or(std::vector<Body>{}),
-        .eyes        = detection.eyes.value_or(std::vector<Eye>{}),
+        .detections  = std::move(detections),
+        .stage_order = _graph->stageNames(),
+        .cached      = cached,
     };
     job->success = true;
 }

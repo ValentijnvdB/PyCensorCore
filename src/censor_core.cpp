@@ -11,7 +11,7 @@
 #include <opencv2/imgcodecs.hpp>
 
 #include "config/censor_config.h"
-#include "config/general_config.h"
+#include "config/pipeline_config.h"
 
 #include "models/yolo/yolo_runner.h"
 #include "pipeline/image_pipeline.h"
@@ -53,39 +53,43 @@ static py::array_t<uint8_t> matToNumpy(const cv::Mat& mat) {
 
 // ------------------------------------ Detection -> dict ------------------------------------
 
+static py::list polygonToList(const std::vector<cv::Point>& polygon) {
+    py::list out;
+    for (const auto& p : polygon) out.append(py::make_tuple(p.x, p.y));
+    return out;
+}
+
 static py::dict detectionToDict(const Detection& d) {
     py::dict out;
-    out["label"]     = d.label;
-    out["score"]     = d.score;
-    out["box"]       = py::make_tuple(d.box[0], d.box[1], d.box[2], d.box[3]);
-    py::list polygon;
-    for (const auto& p : d.polygon)
-        polygon.append(py::make_tuple(p.x, p.y));
-    out["polygon"]   = polygon;
+    out["label"]   = d.label;
+    out["score"]   = d.score;
+    out["box"]     = py::make_tuple(d.box[0], d.box[1], d.box[2], d.box[3]);
+    out["polygon"] = polygonToList(d.polygon);
     return out;
 }
 
-static py::dict eyeToDict(const Eye& e) {
-    py::list shape;
-    for (const auto& p : e.eyeShape)
-        shape.append(py::make_tuple(p.x, p.y));
+/** All detections as one list in pipeline order, with ids, model names and parent ids. */
+static py::list detectionsToList(const StageDetections& stages, const std::vector<std::string>& order) {
+    std::map<std::pair<std::string, int>, int> ids;
+    int next = 0;
+    for (const auto& stage : order)
+        if (const auto it = stages.find(stage); it != stages.end())
+            for (int i = 0; i < static_cast<int>(it->second.size()); ++i) ids[{stage, i}] = next++;
 
-    py::dict out;
-    out["label"] = e.label;
-    out["score"] = e.score;
-    out["shape"] = shape;
-    return out;
-}
-
-static py::dict bodyToDict(const Body& d) {
-    py::list shape;
-    for (const auto& c : d.bodyShape) {
-        shape.append(py::make_tuple(c.x, c.y));
+    py::list out;
+    for (const auto& stage : order) {
+        const auto it = stages.find(stage);
+        if (it == stages.end()) continue;
+        for (int i = 0; i < static_cast<int>(it->second.size()); ++i) {
+            const auto& d = it->second[i];
+            py::dict item = detectionToDict(d);
+            item["id"]    = ids[{stage, i}];
+            item["model"] = stage;
+            const auto parent = ids.find({d.parent_stage, d.parent});
+            item["parent"] = parent == ids.end() ? py::object(py::none()) : py::object(py::int_(parent->second));
+            out.append(item);
+        }
     }
-
-    py::dict out;
-    out["shape"]     = shape;
-    out["score"]     = d.score;
     return out;
 }
 
@@ -93,41 +97,37 @@ static py::dict bodyToDict(const Body& d) {
 
 static py::object processedResultToDict(const ProcessedResult& r) {
     py::dict out;
-
-    out["image"] = matToNumpy(r.image);
-
-    // output_path
-    if (r.output_path.has_value())
-        out["output_path"] = r.output_path->string();
-    else
-        out["output_path"] = py::none();
-
-    // features
-    py::list features;
-    for (const auto& d : r.features)
-        features.append(detectionToDict(d));
-    out["features"] = features;
-
-    // bodies (placeholder until YOLO integrated)
-    py::list bodies;
-    for (const auto& d : r.bodies)
-        bodies.append(bodyToDict(d));
-    out["bodies"] = bodies;
-
-    py::list eyes;
-    for (const auto& e : r.eyes)
-        eyes.append(eyeToDict(e));
-    out["eyes"] = eyes;
-
+    out["image"]       = matToNumpy(r.image);
+    out["output_path"] = r.output_path ? py::object(py::str(r.output_path->string())) : py::object(py::none());
+    out["detections"]  = detectionsToList(r.detections, r.stage_order);
+    py::list cached;
+    for (const auto& stage : r.stage_order)
+        if (std::find(r.cached.begin(), r.cached.end(), stage) != r.cached.end()) cached.append(stage);
+    out["cached_models"] = cached;
     return out;
 }
 
 // ------------------------------------ CensorConfig from Python dict ------------------------------------
 
+static json pyToJson(const py::object& o) {
+    return json::parse(py::str(py::module_::import("json").attr("dumps")(o)).cast<std::string>());
+}
+
 static CensorConfig censorConfigFromPyDict(const py::dict& d) {
-    return censorConfigFromJson(
-        json::parse(py::str(py::module_::import("json").attr("dumps")(d)).cast<std::string>())
-    );
+    return censorConfigFromJson(pyToJson(d));
+}
+
+static std::optional<CensorConfig> optionalCensorConfig(const py::object& o) {
+    if (o.is_none()) return std::nullopt;
+    return censorConfigFromPyDict(o.cast<py::dict>());
+}
+
+static PipelineConfig pipelineConfigFromPy(const py::object& models, const py::object& landmarks, const std::string& device) {
+    json j;
+    j["device"] = device;
+    j["models"] = pyToJson(models);
+    if (!landmarks.is_none()) j["landmarks"] = pyToJson(landmarks);
+    return pipelineConfigFromJson(j, std::filesystem::current_path());
 }
 
 // ------------------------------------ JobHandle ------------------------------------
@@ -195,7 +195,8 @@ the keyword arguments override them.
                          const std::string& resize, const std::string& layout,
                          const float min_confidence, const float nms_iou, const bool agnostic_nms,
                          const int max_det, const float mask_threshold,
-                         std::vector<int> classes, std::vector<std::string> names, const int imgsz) {
+                         const py::list& classes, std::vector<std::string> names, const int imgsz,
+                         std::map<std::string, std::string> labels, const std::string& label_prefix) {
                  YoloOptions o;
                  o.resize         = resizeModeFromString(resize);
                  o.layout         = layoutFromString(layout);
@@ -204,7 +205,12 @@ the keyword arguments override them.
                  o.agnostic_nms   = agnostic_nms;
                  o.max_det        = max_det;
                  o.mask_threshold = mask_threshold;
-                 o.classes        = std::move(classes);
+                 for (const auto& c : classes) {
+                     if (py::isinstance<py::str>(c)) o.class_names.push_back(c.cast<std::string>());
+                     else o.classes.push_back(c.cast<int>());
+                 }
+                 o.label_map      = std::move(labels);
+                 o.label_prefix   = label_prefix;
                  o.names          = std::move(names);
                  o.imgsz          = imgsz;
                  return std::make_unique<PyYoloModel>(path, gpu, cuda_device, std::move(o));
@@ -214,11 +220,13 @@ the keyword arguments override them.
              py::arg("resize") = "letterbox", py::arg("layout") = "auto",
              py::arg("min_confidence") = 0.25f, py::arg("nms_iou") = 0.7f, py::arg("agnostic_nms") = false,
              py::arg("max_det") = 300, py::arg("mask_threshold") = 0.5f,
-             py::arg("classes") = std::vector<int>{}, py::arg("names") = std::vector<std::string>{},
-             py::arg("imgsz") = 0)
+             py::arg("classes") = py::list(), py::arg("names") = std::vector<std::string>{},
+             py::arg("imgsz") = 0, py::arg("labels") = std::map<std::string, std::string>{},
+             py::arg("label_prefix") = "")
         .def("detect", &PyYoloModel::detect, py::arg("image"), py::arg("size") = 0,
              "Runs the model on a BGR uint8 image. size sets the input size of dynamic-input models.")
         .def_property_readonly("names", [](const PyYoloModel& m) { return m.model().names(); })
+        .def_property_readonly("labels", [](const PyYoloModel& m) { return m.model().outputLabels(); })
         .def_property_readonly("task", [](const PyYoloModel& m) { return toString(m.model().task()); })
         .def_property_readonly("layout", [](const PyYoloModel& m) { return toString(m.model().layout()); })
         .def_property_readonly("dynamic_input", [](const PyYoloModel& m) { return m.model().dynamicInput(); })
@@ -226,22 +234,6 @@ the keyword arguments override them.
             const auto s = m.model().inputSize();
             return py::make_tuple(s.width, s.height);
         });
-
-    py::class_<CoreConfig>(m, "CoreConfig")
-        .def(py::init<>())
-        .def_readwrite("nn_gpu_enabled",                    &CoreConfig::nudenet_gpu_enabled)
-        .def_readwrite("nn_cuda_device_id",                 &CoreConfig::nn_cuda_device_id)
-        .def_readwrite("hd_gpu_enabled",                    &CoreConfig::hd_gpu_enabled)
-        .def_readwrite("hd_cuda_device_id",                 &CoreConfig::hd_cuda_device_id)
-        .def_readwrite("ed_gpu_enabled",                    &CoreConfig::ed_gpu_enabled)
-        .def_readwrite("ed_cuda_device_id",                 &CoreConfig::ed_cuda_device_id)
-        .def_readwrite("debug",                             &CoreConfig::debug)
-        .def_readwrite("nudenet_path",                      &CoreConfig::nudenet_path)
-        .def_readwrite("hd_model",                          &CoreConfig::hd_model)
-        .def_readwrite("ed_model",                          &CoreConfig::ed_model)
-        .def_readwrite("nudenet_min_confidence",            &CoreConfig::nudenet_min_confidence)
-        .def_readwrite("hd_min_confidence",                 &CoreConfig::hd_min_confidence);
-
 
     // ------------------------------------ Job ------------------------------------
     py::class_<Job, std::shared_ptr<Job>>(m, "Job")
@@ -283,8 +275,7 @@ the keyword arguments override them.
             if (!cache_base_dir.is_none())
                 job->cacheBaseDir = std::filesystem::path(py::str(cache_base_dir).cast<std::string>());
 
-            if (!config.is_none())
-                job->config = censorConfigFromPyDict(config.cast<py::dict>());
+            job->config = optionalCensorConfig(config);
 
             return job;
         }),
@@ -333,8 +324,8 @@ the keyword arguments override them.
             [](const Job&) -> py::object {
                 return py::none();  // CensorConfig is opaque on the Python side
             },
-            [](Job& j, const py::dict& v) {
-                j.config = censorConfigFromPyDict(v);
+            [](Job& j, const py::object& v) {
+                j.config = optionalCensorConfig(v);
             })
         .def_readwrite("job_id",           &Job::job_id)
         .def_readwrite("size",             &Job::size)
@@ -369,10 +360,27 @@ the keyword arguments override them.
         });
 
     // ------------------------------------ ImagePipeline ------------------------------------
-    py::class_<ImagePipeline>(m, "ImagePipeline")
-        .def(py::init<CoreConfig, int, char>(),
-            py::arg("config"), py::arg("max_workers") = 4, py::arg("mode") = 's')
-        .def_property_readonly("config", &ImagePipeline::config)
+    py::class_<ImagePipeline>(m, "ImagePipeline", R"doc(
+Runs the configured models and censors images.
+
+Load the models from a pipeline.yml with ImagePipeline.from_yaml(path), or pass
+the same structure directly: ImagePipeline(models=[{...}], landmarks={...}).
+)doc")
+        .def(py::init([](const py::list& models, const py::object& landmarks, const std::string& device,
+                         const int max_workers, const char mode) {
+                 return std::make_unique<ImagePipeline>(pipelineConfigFromPy(models, landmarks, device), max_workers, mode);
+             }),
+             py::arg("models"), py::arg("landmarks") = py::none(), py::arg("device") = "cpu",
+             py::arg("max_workers") = 4, py::arg("mode") = 's')
+        .def_static("from_yaml", [](const std::string& path, const int max_workers, const char mode) {
+                 return std::make_unique<ImagePipeline>(loadPipelineConfig(path), max_workers, mode);
+             },
+             py::arg("path"), py::arg("max_workers") = 4, py::arg("mode") = 's',
+             "Loads the models listed in a pipeline.yml; relative paths are relative to the file.")
+        .def_property_readonly("models", [](const ImagePipeline& p) { return p.graph().stageNames(); },
+             "Stage names in pipeline order ('landmarks' last, if configured).")
+        .def_property_readonly("labels", [](const ImagePipeline& p) { return p.graph().labels(); },
+             "Every label the pipeline can produce, mapped to the model that produces it.")
         .def("start", &ImagePipeline::start)
         .def("stop",  &ImagePipeline::stop)
         .def_property_readonly("is_running", &ImagePipeline::is_running)
@@ -447,8 +455,7 @@ the keyword arguments override them.
             if (!cache_base_dir.is_none())
                 job.cache_base_dir = std::filesystem::path(py::str(cache_base_dir).cast<std::string>());
 
-            if (!config.is_none())
-                job.config = censorConfigFromPyDict(config.cast<py::dict>());
+            job.config = optionalCensorConfig(config);
 
             return job;
         }),
@@ -494,8 +501,8 @@ the keyword arguments override them.
             [](const VideoJob&) -> py::object {
                 return py::none();  // CensorConfig is opaque on the Python side
             },
-            [](VideoJob& j, const py::dict& v) {
-                j.config = censorConfigFromPyDict(v);
+            [](VideoJob& j, const py::object& v) {
+                j.config = optionalCensorConfig(v);
             })
         .def_readwrite("job_id",          &VideoJob::job_id)
         .def_readwrite("size",            &VideoJob::size)
@@ -515,8 +522,11 @@ the keyword arguments override them.
 
     // ------------------------------------ VideoPipeline ------------------------------------
     py::class_<VideoPipeline>(m, "VideoPipeline")
-        .def(py::init<CoreConfig, int, int>(),
-            py::arg("config"), py::arg("max_workers") = 4, py::arg("max_concurrent_jobs") = 128)
+        .def_static("from_yaml", [](const std::string& path, const int max_workers, const int max_concurrent_jobs) {
+                 return std::make_unique<VideoPipeline>(loadPipelineConfig(path), max_workers, max_concurrent_jobs);
+             },
+             py::arg("path"), py::arg("max_workers") = 4, py::arg("max_concurrent_jobs") = 128,
+             "Creates (and starts) its own ImagePipeline from a pipeline.yml.")
         .def(py::init([](ImagePipeline* pipeline, int max_concurrent_jobs) {
                 // The caller retains ownership; VideoPipeline stores a raw pointer.
                 return std::make_unique<VideoPipeline>(pipeline, max_concurrent_jobs);

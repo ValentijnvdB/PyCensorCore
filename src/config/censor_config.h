@@ -9,13 +9,16 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+
+#include "config_utils.h"
 #include <opencv2/core.hpp>
 
 enum Shape {
-    DEFAULT,
+    DEFAULT,    // the detection's own shape: its outline if it has one, otherwise its box
     ELLIPSE,
     CIRCLE,
-    RECTANGLE
+    RECTANGLE,
+    MASK,       // the detection's segmentation outline (segmentation models only)
 };
 
 // -------------------------------- Censor styles --------------------------------
@@ -64,7 +67,7 @@ struct CensorBox {
     float                    time_safety;
     float                    min_probability;
     bool                     inverse;
-    bool                     intersect_human;
+    std::vector<std::string> clip_to;   // clip the shape to these (segmentation) labels
 };
 
 // -------------------------------- CensorConfig --------------------------------
@@ -77,16 +80,10 @@ struct CensorConfig {
     std::variant<CsBlur, CsPixel, CsBar>     inverse_censor_style;
     bool                                     enable_watermark;
     std::filesystem::path                    stickers_dir;          // root folder for sticker overlays
-    float                                    body_conf_threshold;
-    bool                                     requires_body_seg;     // shortcut: has a feature that requires body segmentation
-    bool                                     has_body_seg_override; // whether to override the body segmentation run
-    bool                                     body_seg_override;     // value of override: false -> never run; true -> always run
+    std::map<std::string, float>             clip_min_probability;  // clip_to target -> score threshold
 };
 
 // -------------------------------- Public API --------------------------------
-
-/// Read a .yml, .yaml, or .json file into JSON without interpreting it.
-nlohmann::json readConfigFile(const std::string& path);
 
 /// Load from a .yml, .yaml, or .json file path.
 CensorConfig  loadCensorConfig(const std::string& path);

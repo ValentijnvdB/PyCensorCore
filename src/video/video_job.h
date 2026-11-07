@@ -17,7 +17,7 @@ struct VideoJob {
     std::optional<std::filesystem::path>    cache_base_dir;
     int                                     size            = 640;
     double                                  censor_fps      = 15;
-    CensorConfig                            config;
+    std::optional<CensorConfig>             config;     // required unless early_exit
 
     // --- control flags ---
     bool early_exit                                         = false;

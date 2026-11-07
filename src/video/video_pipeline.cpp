@@ -16,7 +16,6 @@
 
 #include "../detection/process.h"
 
-#include "../pipeline/pipeline_utils.h"
 
 
 // --------------------------------------------------------------------------
@@ -120,9 +119,9 @@ std::vector<unsigned int> censorFrames(const double censor_fps, const double vid
 //  VideoPipeline — construction / destruction
 // ------------------------------------------------------------------------
 
-VideoPipeline::VideoPipeline(CoreConfig config, const int max_workers, const int max_concurrent_jobs)
+VideoPipeline::VideoPipeline(const PipelineConfig& config, const int max_workers, const int max_concurrent_jobs)
     : _max_concurrent_jobs(max_concurrent_jobs)
-    , _owned_pipeline(std::make_unique<ImagePipeline>(std::move(config), max_workers))
+    , _owned_pipeline(std::make_unique<ImagePipeline>(config, max_workers))
     , _pipeline(_owned_pipeline.get())
 {
     _owned_pipeline->start();
@@ -187,41 +186,34 @@ void VideoPipeline::submitImpl(VideoJob &job, const std::filesystem::path &avi_p
     // Get frame count; fall back to OpenCV estimate if ffprobe fails.
     const int num_frames = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_COUNT));
 
+    if (!job.config && !job.early_exit)
+        throw std::runtime_error("a VideoJob needs a censor config (or early_exit=True)");
+    if (job.config) _pipeline->graph().validate(*job.config);
+
     // ------------------------------------ Cache ------------------------------------
-    VideoDetectionOutput existing_cache;
+    const auto fingerprints = _pipeline->graph().fingerprints(job.size);
+    VideoCache cache;
     std::filesystem::path cache_path;
 
     if (job.use_cache && job.cache_base_dir.has_value()) {
-        cache_path     = videoCachePath(job.video_path, job.size, *job.cache_base_dir);
-        existing_cache = job.override_cache ? VideoDetectionOutput{} : readVideoCache(cache_path, _pipeline->config());
+        cache_path = videoCachePath(job.video_path, job.size, *job.cache_base_dir);
+        if (!job.override_cache) cache = readVideoCache(cache_path);
     }
 
     // ------------------------------------ Detection pass ------------------------------------
-    VideoDetectionOutput frame_cache = runDetection(job, cap, video_fps, num_frames, existing_cache);
+    runDetection(job, cap, video_fps, num_frames, cache, fingerprints);
 
     if (job.use_cache && job.cache_base_dir.has_value())
-        writeVideoCache(cache_path, frame_cache, _pipeline->config());
+        writeVideoCache(cache_path, cache);
 
     if (job.early_exit) {
         job.success = true;
         return;
     }
 
-    // Filter
-    for (auto &[fid, vfc]: frame_cache) {
-        if (!vfc.features.has_value())
-            throw std::runtime_error("Features did not have a value for frame " + std::to_string(fid));
-        const auto features = filterFeatures(vfc.features.value(), job.config.features_to_censor);
-        vfc.features = features;
-        if (vfc.bodies.has_value()) {
-            auto bodies = filterBodies(vfc.bodies.value(), job.config.body_conf_threshold);
-            vfc.bodies = bodies;
-        }
-    }
-
     // ------------------------------------ Censor pass ------------------------------------
     cap.set(cv::CAP_PROP_POS_FRAMES, 0);
-    applyCensor(job, cap, avi_path, frame_cache, num_frames, vid_w, vid_h, video_fps);
+    applyCensor(job, cap, avi_path, cache, fingerprints, num_frames, vid_w, vid_h, video_fps);
 
     // ------------------------------------ Re-encode ------------------------------------
     const std::string ext = job.output_path.extension().string();
@@ -240,12 +232,13 @@ void VideoPipeline::submitImpl(VideoJob &job, const std::filesystem::path &avi_p
 //  runDetection()
 // ------------------------------------------------------------------------
 
-VideoDetectionOutput VideoPipeline::runDetection(
-        const VideoJob        &job,
-        cv::VideoCapture      &cap,
-        double                 video_fps,
-        int                    num_frames,
-        const VideoDetectionOutput &existing_cache) const {
+void VideoPipeline::runDetection(
+        const VideoJob                           &job,
+        cv::VideoCapture                         &cap,
+        const double                              video_fps,
+        const int                                 num_frames,
+        VideoCache                               &cache,
+        const std::map<std::string, std::string> &fingerprints) const {
     double censor_fps = job.censor_fps;
     if (censor_fps <= 0.0 || censor_fps > video_fps)
         censor_fps = video_fps;
@@ -253,17 +246,20 @@ VideoDetectionOutput VideoPipeline::runDetection(
     // Which frames do we still need to detect?
     std::vector<unsigned int> all_frames = censorFrames(censor_fps, video_fps, num_frames);
 
-    // Start from the existing cache and add only missing frames.
-    VideoDetectionOutput cache = existing_cache;
+    // Frames whose cached detections lack a stage this config needs.
+    const ModelGraph& graph = _pipeline->graph();
+    const CensorConfig* config = job.config ? &*job.config : nullptr;
+    const auto plan = graph.plan(config);
 
-    // Ordered list of frame indices we actually need to submit.
     std::vector<unsigned int> needed;
     for (unsigned int fid : all_frames) {
-        if (cache.find(fid) == cache.end())
+        const auto it = cache.find(fid);
+        const auto dets = it == cache.end() ? StageDetections{} : cachedDetections(it->second, fingerprints);
+        if (!graph.missing(plan, dets, config).empty())
             needed.push_back(fid);
     }
 
-    if (needed.empty()) return cache;
+    if (needed.empty()) return;
 
     // ------------------------------------ Submit frames to ImagePipeline ------------------------------------
     // We read every frame sequentially (same approach as Python — random seeking
@@ -326,13 +322,13 @@ VideoDetectionOutput VideoPipeline::runDetection(
                 auto completed = fut.get();
                 auto fid = static_cast<unsigned int>(std::stoul(completed->job_id));
 
-                if (completed->success && completed->result.has_value()) {
-                    ImageDetectionOutput pr;
-                    pr.features = completed->result->features;
-                    pr.bodies   = completed->result->bodies;
-                    pr.eyes     = completed->result->eyes;
-                    cache[fid]  = std::move(pr);
+                if (!completed->success || !completed->result.has_value()) {
+                    // Stop reading new frames; let in-flight ones finish before throwing.
+                    for (auto& [_, f] : futures) if (f.valid()) f.wait();
+                    throw std::runtime_error("detection failed on frame " + std::to_string(fid) + ": "
+                                             + completed->error.value_or("unknown error"));
                 }
+                updateCache(cache[fid], completed->result->detections, fingerprints);
 
                 it = futures.erase(it);
                 --remaining;
@@ -350,7 +346,6 @@ VideoDetectionOutput VideoPipeline::runDetection(
         }
     }
 
-    return cache;
 }
 
 // ------------------------------------------------------------------------
@@ -358,15 +353,18 @@ VideoDetectionOutput VideoPipeline::runDetection(
 // ------------------------------------------------------------------------
 
 void VideoPipeline::applyCensor(
-        const VideoJob              &job,
-        cv::VideoCapture            &cap,
-        const std::filesystem::path &avi_path,
-        const VideoDetectionOutput       &cache,
-        int                          num_frames,
-        int                          vid_w,
-        int                          vid_h,
-        double                       video_fps)
+        const VideoJob                           &job,
+        cv::VideoCapture                         &cap,
+        const std::filesystem::path              &avi_path,
+        const VideoCache                         &cache,
+        const std::map<std::string, std::string> &fingerprints,
+        const int                                 num_frames,
+        const int                                 vid_w,
+        const int                                 vid_h,
+        const double                              video_fps) const
 {
+    const CensorConfig& config = *job.config;
+    const auto& stageOrder = _pipeline->graph().stageNames();
     // Build the ffmpeg pipe that accepts raw BGR frames and writes an AVI.
     std::string cmd =
         "ffmpeg -y -loglevel error"
@@ -394,8 +392,6 @@ void VideoPipeline::applyCensor(
     std::vector<Box> active;   // reused each frame to avoid repeated heap allocation
     active.reserve(32);
 
-    const bool full_body_censor = job.config.features_to_censor.find("FULL_BODY") != job.config.features_to_censor.end();
-
     for (int i = 0; i < num_frames; ++i) {
         cv::Mat frame;
         if (!cap.read(frame)) break;
@@ -411,34 +407,15 @@ void VideoPipeline::applyCensor(
             double frame_ts = static_cast<double>(cache_it->first) / video_fps;
             if (frame_ts > curr_time) break;
 
-            const ImageDetectionOutput &pr = cache_it->second;
-            const auto &bodies = pr.bodies.value_or(std::vector<Body>{});
-
-            if (pr.features.has_value()) {
-                for (const auto &det : *pr.features)
-                    live_boxes.push_back(toBox(det, bodies, frame_ts, job.config));
-
-            }
-            if (pr.eyes.has_value()) {
-                for (const auto &eye: filterEyes(pr.eyes.value(), job.config.features_to_censor)) {
-                    if (eye.eyeShape.empty()) continue;
-                    live_boxes.push_back(convertEyes(eye, bodies, frame_ts, job.config));
-                }
-            }
-
-            // body boxes if required
-            if (full_body_censor && pr.bodies.has_value()) {
-                for (const auto &body : pr.bodies.value()) {
-                    live_boxes.push_back(convertBody(body, frame_ts, job.config));
-                }
-            }
+            for (auto& box : buildBoxes(cachedDetections(cache_it->second, fingerprints), stageOrder, frame_ts, config))
+                live_boxes.push_back(std::move(box));
             ++cache_it;
         }
 
         // Apply censor — reuse a persistent vector to avoid per-frame heap
         // churn from copying Box objects (each carries polygon + overlay vectors).
         active.assign(live_boxes.begin(), live_boxes.end());
-        applyCensorBoxes(frame, active, job.config);
+        applyCensorBoxes(frame, active, config);
 
         // Write raw BGR bytes to ffmpeg.
         std::fwrite(frame.data, 1, vid_w * vid_h * 3, pipe);

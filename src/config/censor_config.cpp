@@ -1,93 +1,36 @@
 #include "censor_config.h"
 
-#include <yaml-cpp/yaml.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <fstream>
-#include <iostream>
 #include <stdexcept>
 #include <string>
 
+#include "config_utils.h"
+
 using json = nlohmann::json;
 
-// -------------------------------------- Logging helpers --------------------------------------
+static void logWarning(const std::string& msg) { logConfigWarning(msg); }
 
-static void logWarning(const std::string& msg) {
-    std::cerr << "[CensorConfigLoader] WARNING: " << msg << "\n";
-}
-
-//-------------------------------------- YAML -> JSON conversion --------------------------------------
-
-static json yamlToJson(const YAML::Node& node) {
-    switch (node.Type()) {
-        case YAML::NodeType::Map: {
-            json obj = json::object();
-            for (const auto& kv : node)
-                obj[kv.first.as<std::string>()] = yamlToJson(kv.second);
-            return obj;
-        }
-        case YAML::NodeType::Sequence: {
-            json arr = json::array();
-            for (const auto& item : node)
-                arr.push_back(yamlToJson(item));
-            return arr;
-        }
-        case YAML::NodeType::Scalar: {
-            // Try to preserve types
-            try { return node.as<bool>(); }   catch (...) {}
-            try { return node.as<int>(); }    catch (...) {}
-            try { return node.as<double>(); } catch (...) {}
-            return node.as<std::string>();
-        }
-        case YAML::NodeType::Null:
-        default:
-            return nullptr;
-    }
-}
-
-// -------------------------------------- Unknown-key detection --------------------------------------
+// -------------------------------------- Known keys --------------------------------------
 // A misspelled key (e.g. `min_prob` for `min_probability`) used to be ignored
 // silently, leaving the default in effect. Warn and suggest the likely key.
-
-static size_t editDistance(const std::string& a, const std::string& b) {
-    std::vector<size_t> prev(b.size() + 1), cur(b.size() + 1);
-    for (size_t j = 0; j <= b.size(); ++j) prev[j] = j;
-    for (size_t i = 1; i <= a.size(); ++i) {
-        cur[0] = i;
-        for (size_t j = 1; j <= b.size(); ++j)
-            cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] != b[j - 1] ? 1 : 0)});
-        std::swap(prev, cur);
-    }
-    return prev[b.size()];
-}
-
-static void warnUnknownKeys(const json& j, const std::vector<std::string>& known, const std::string& where) {
-    if (!j.is_object()) return;
-    for (const auto& [key, _] : j.items()) {
-        if (std::find(known.begin(), known.end(), key) != known.end()) continue;
-
-        std::string suggestion;
-        size_t best = 3;  // only suggest close matches
-        for (const auto& k : known) {
-            const bool related = k.find(key) != std::string::npos || key.find(k) != std::string::npos;
-            const size_t d = related ? 0 : editDistance(key, k);
-            if (d < best) { best = d; suggestion = k; }
-        }
-        logWarning("Unknown key '" + key + "' in " + where + " is ignored" +
-                   (suggestion.empty() ? "." : " (did you mean '" + suggestion + "'?)."));
-    }
-}
 
 static const std::vector<std::string> ROOT_KEYS = {
     "features_to_censor", "default_censor_config", "feature_overrides",
     "merge_overlapping_censor_boxes", "merge_overlapping_borders", "enable_overlays",
-    "force_inverse_censor", "inverse_censor_style", "enable_watermark",
-    "body_conf_threshold", "body_seg_override", "stickers_dir",
+    "force_inverse_censor", "inverse_censor_style", "enable_watermark", "stickers_dir",
+};
+static const std::map<std::string, std::string> REMOVED_ROOT_KEYS = {
+    {"body_conf_threshold", "set min_probability on the segmentation label (e.g. feature_overrides.BODY)."},
+    {"body_seg_override",   "models now run when the censor config needs their labels."},
 };
 static const std::vector<std::string> CENSOR_BOX_KEYS = {
     "censor_style", "overlay", "shape", "border", "width_area_safety", "height_area_safety",
-    "time_safety", "min_probability", "inverse", "intersect_human",
+    "time_safety", "min_probability", "inverse", "clip_to",
+};
+static const std::map<std::string, std::string> REMOVED_BOX_KEYS = {
+    {"intersect_human", "use clip_to: [<segmentation label>], e.g. clip_to: [BODY]."},
 };
 
 // -------------------------------------- Forward declarations --------------------------------------
@@ -101,17 +44,6 @@ static CensorBox              parseCensorBox(const json& j, const std::string& w
 static CensorBox              mergeCensorBox(const CensorBox& base, const json& overrides, const std::string& where);
 
 // -------------------------------------- Helpers --------------------------------------
-
-bool anyRequireBodySeg(const std::map<std::string, CensorBox>& map) {
-    if (map.empty()) return false;
-
-    for (const auto& [key, value] : map) {
-        if (value.intersect_human) {
-            return true;
-        }
-    }
-    return false;
-}
 
 static cv::Scalar parseColor(const json& j) {
     if (!j.is_array() || j.size() < 3) {
@@ -131,8 +63,10 @@ static Shape parseShape(const std::string &s) {
     if (shape == "ELLIPSE")   return ELLIPSE;
     if (shape == "CIRCLE")    return CIRCLE;
     if (shape == "RECTANGLE") return RECTANGLE;
+    if (shape == "MASK")      return MASK;
     if (shape != "DEFAULT")
-        logWarning("Unknown shape '" + shape + "', defaulting to DEFAULT.");
+        logWarning("Unknown shape '" + shape + "', defaulting to DEFAULT"
+                   + didYouMean(shape, {"DEFAULT", "ELLIPSE", "CIRCLE", "RECTANGLE", "MASK"}) + ".");
     return DEFAULT;
 }
 
@@ -219,10 +153,24 @@ static std::optional<Border> parseBorder(const json& j, const std::string& where
     };
 }
 
+static std::vector<std::string> parseLabelList(const json& j, const std::string& key, const std::string& where) {
+    std::vector<std::string> out;
+    if (!j.contains(key) || j[key].is_null()) return out;
+    const auto& v = j[key];
+    if (v.is_string()) {
+        out.push_back(v.get<std::string>());
+    } else if (v.is_array()) {
+        for (const auto& item : v) out.push_back(item.get<std::string>());
+    } else {
+        throw std::runtime_error(where + "." + key + " must be a label or a list of labels.");
+    }
+    return out;
+}
+
 static CensorBox parseCensorBox(const json& j, const std::string& where) {
     if (!j.contains("censor_style"))
         throw std::runtime_error(where + " is missing required key 'censor_style'.");
-    warnUnknownKeys(j, CENSOR_BOX_KEYS, where);
+    warnUnknownKeys(j, CENSOR_BOX_KEYS, where, REMOVED_BOX_KEYS);
 
     return CensorBox{
         .style               = parseCensorStyle(j["censor_style"], where + ".censor_style"),
@@ -234,12 +182,12 @@ static CensorBox parseCensorBox(const json& j, const std::string& where) {
         .time_safety         = j.value("time_safety",        0.0f),
         .min_probability     = j.value("min_probability",    0.5f),
         .inverse             = j.value("inverse",            false),
-        .intersect_human     = j.value("intersect_human",    false),
+        .clip_to             = parseLabelList(j, "clip_to", where),
     };
 }
 
 static CensorBox mergeCensorBox(const CensorBox& base, const json& overrides, const std::string& where) {
-    warnUnknownKeys(overrides, CENSOR_BOX_KEYS, where);
+    warnUnknownKeys(overrides, CENSOR_BOX_KEYS, where, REMOVED_BOX_KEYS);
     CensorBox out = base;
     if (overrides.contains("censor_style"))       out.style               = parseCensorStyle(overrides["censor_style"], where + ".censor_style");
     if (overrides.contains("overlay"))            out.overlay             = parseOverlay(overrides["overlay"], where + ".overlay");
@@ -250,7 +198,7 @@ static CensorBox mergeCensorBox(const CensorBox& base, const json& overrides, co
     if (overrides.contains("time_safety"))        out.time_safety         = overrides["time_safety"].get<float>();
     if (overrides.contains("min_probability"))    out.min_probability     = overrides["min_probability"].get<float>();
     if (overrides.contains("inverse"))            out.inverse             = overrides["inverse"].get<bool>();
-    if (overrides.contains("intersect_human"))    out.intersect_human     = overrides["intersect_human"].get<bool>();
+    if (overrides.contains("clip_to"))            out.clip_to             = parseLabelList(overrides, "clip_to", where);
     return out;
 }
 
@@ -262,7 +210,7 @@ CensorConfig censorConfigFromJson(const json& root) {
     if (!root.contains("features_to_censor"))
         throw std::runtime_error("Missing required key: features_to_censor");
 
-    warnUnknownKeys(root, ROOT_KEYS, "the censor config");
+    warnUnknownKeys(root, ROOT_KEYS, "the censor config", REMOVED_ROOT_KEYS);
     const CensorBox defaultBox = parseCensorBox(root["default_censor_config"], "default_censor_config");
 
     std::map<std::string, CensorBox> featuresToCensor;
@@ -285,15 +233,20 @@ CensorConfig censorConfigFromJson(const json& root) {
         logWarning("Missing key 'inverse_censor_style', defaulting to blur(31).");
     }
 
-    bool body_seg_override = false;
-    bool has_body_seg_override = false;
-    if (root.find("body_seg_override") != root.end()) {
-        has_body_seg_override = true;
-        body_seg_override = root.value("body_seg_override", false);
+    // Score threshold for each clip_to target: its own min_probability when it is
+    // censored or overridden, otherwise the default.
+    std::map<std::string, float> clipMinProbability;
+    for (const auto& [_, box] : featuresToCensor) {
+        for (const auto& target : box.clip_to) {
+            float minProb = defaultBox.min_probability;
+            if (const auto it = featuresToCensor.find(target); it != featuresToCensor.end())
+                minProb = it->second.min_probability;
+            else if (root.contains("feature_overrides") && root["feature_overrides"].contains(target)
+                     && root["feature_overrides"][target].contains("min_probability"))
+                minProb = root["feature_overrides"][target]["min_probability"].get<float>();
+            clipMinProbability[target] = minProb;
+        }
     }
-
-    // Computed before the map is moved into the result below.
-    const bool requiresBodySeg = anyRequireBodySeg(featuresToCensor);
 
     return CensorConfig{
         .features_to_censor             = std::move(featuresToCensor),
@@ -304,32 +257,8 @@ CensorConfig censorConfigFromJson(const json& root) {
         .inverse_censor_style           = inverseCensorStyle,
         .enable_watermark               = root.value("enable_watermark",               false),
         .stickers_dir                   = root.value("stickers_dir",                   std::string("./data/stickers")),
-        .body_conf_threshold            = root.value("body_conf_threshold",           0.5f),
-        .requires_body_seg              = requiresBodySeg,
-        .has_body_seg_override          = has_body_seg_override,
-        .body_seg_override              = body_seg_override
+        .clip_min_probability           = std::move(clipMinProbability),
     };
-}
-
-json readConfigFile(const std::string& path) {
-    const std::filesystem::path p(path);
-    const auto ext = p.extension().string();
-
-    if (ext == ".json") {
-        std::ifstream f(path);
-        if (!f.is_open())
-            throw std::runtime_error("Failed to open JSON file: " + path);
-        return json::parse(f);
-    }
-
-    // Treat everything else as YAML
-    YAML::Node root;
-    try {
-        root = YAML::LoadFile(path);
-    } catch (const YAML::Exception& e) {
-        throw std::runtime_error("Failed to load YAML file '" + path + "': " + e.what());
-    }
-    return yamlToJson(root);
 }
 
 CensorConfig loadCensorConfig(const std::string& path) {

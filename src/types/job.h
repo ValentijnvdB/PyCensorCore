@@ -15,9 +15,9 @@
 struct ProcessedResult {
     cv::Mat image;
     std::optional<std::filesystem::path> output_path;
-    std::vector<Detection> features;
-    std::vector<Body> bodies;
-    std::vector<Eye> eyes;
+    StageDetections detections;   // every stage that ran (or came from the cache)
+    std::vector<std::string> stage_order;  // pipeline order of the stages
+    std::vector<std::string> cached;       // stages whose results came from the cache
 };
 
 struct Job {
@@ -29,7 +29,7 @@ struct Job {
     double timestamp                                = 0.0;
     std::optional<std::filesystem::path> outputPath;
     std::optional<std::filesystem::path> cacheBaseDir;
-    CensorConfig config;
+    std::optional<CensorConfig> config;                // none: run every model, return detections only
 
     // --- control flags ---
     bool earlyExit                                 = false;

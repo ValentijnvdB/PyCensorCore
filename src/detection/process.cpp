@@ -10,15 +10,15 @@
 static std::string generateOverlay(const Overlay& overlayConfig, const CensorConfig& config);
 
 
-// ---------------------------- processDetection ----------------------------
+// ---------------------------- toBox ----------------------------
 
 Box toBox(
-    const std::vector<cv::Point>    &points,
-    const std::string               &label,
-    const float                     score,
-    const std::vector<Body>         &bodies,
-    const double                    timestamp,
-    CensorConfig                    config)
+    const std::vector<cv::Point>                &points,
+    const std::string                           &label,
+    const float                                 score,
+    const std::vector<std::vector<cv::Point>>   &clipTo,
+    const double                                timestamp,
+    const CensorConfig                          &config)
 {
     // label must be in featuresToCensor.
     const auto it = config.features_to_censor.find(label);
@@ -67,41 +67,75 @@ Box toBox(
         score
     );
 
-    // Compute intersection between bodies and the polygon
+    // clip_to: keep the largest intersection with one of the target outlines;
+    // without any intersection the shape is kept as is.
     std::vector<cv::Point> best;
     double bestArea = 0;
-    for (const auto &[bodyShape, _] : bodies) {
-        auto inter = intersectPolygons(box.polygon, bodyShape);
+    for (const auto &target : clipTo) {
+        auto inter = intersectPolygons(box.polygon, target);
         if (inter.empty()) continue;
         if (const auto area = polygonArea(inter); area > bestArea) {
             best = inter;
             bestArea = area;
         }
     }
-    // no intersection found -> take original polygon
     if (!best.empty()) box.polygon = best;
 
     return box;
 }
 
-Box toBox(
-    const Detection &detection,
-    const std::vector<Body> &bodies,
-    const double timestamp,
-    const CensorConfig &config) {
-    // Derive the 4 corners from [x, y, w, h]
-    const float x = detection.box[0];
-    const float y = detection.box[1];
-    const float w = detection.box[2];
-    const float h = detection.box[3];
+static std::vector<cv::Point> boxCorners(const std::array<float, 4>& b) {
+    const float x = b[0], y = b[1], w = b[2], h = b[3];
+    return {
+        {static_cast<int>(x),     static_cast<int>(y)},
+        {static_cast<int>(x + w), static_cast<int>(y)},
+        {static_cast<int>(x + w), static_cast<int>(y + h)},
+        {static_cast<int>(x),     static_cast<int>(y + h)},
+    };
+}
 
-    std::vector<cv::Point> corners;
-    corners.emplace_back(static_cast<int>(x),     static_cast<int>(y));      // top-left
-    corners.emplace_back(static_cast<int>(x + w), static_cast<int>(y));      // top-right
-    corners.emplace_back(static_cast<int>(x + w), static_cast<int>(y + h));  // bottom-right
-    corners.emplace_back(static_cast<int>(x),     static_cast<int>(y + h));  // bottom-left
+// ---------------------------- buildBoxes ----------------------------
 
-    return toBox(corners, detection.label, detection.score, bodies, timestamp, config);
+std::vector<Box> buildBoxes(
+    const StageDetections           &detections,
+    const std::vector<std::string>  &stageOrder,
+    const double                    timestamp,
+    const CensorConfig              &config)
+{
+    const auto censored = [&](const Detection& d) -> const CensorBox* {
+        const auto it = config.features_to_censor.find(d.label);
+        return it != config.features_to_censor.end() && d.score >= it->second.min_probability ? &it->second : nullptr;
+    };
+
+    // Outlines of every clip_to target that passes its threshold.
+    std::map<std::string, std::vector<std::vector<cv::Point>>> outlines;
+    for (const auto& [target, minProb] : config.clip_min_probability) {
+        auto& list = outlines[target];
+        for (const auto& [_, dets] : detections)
+            for (const auto& d : dets)
+                if (d.label == target && d.score >= minProb && !d.polygon.empty()) list.push_back(d.polygon);
+    }
+
+    std::vector<Box> boxes;
+    for (const auto& stage : stageOrder) {
+        const auto it = detections.find(stage);
+        if (it == detections.end()) continue;
+        for (const auto& d : it->second) {
+            const CensorBox* box = censored(d);
+            if (!box) continue;
+
+            // Outline when there is one; ELLIPSE/CIRCLE/RECTANGLE are derived from its extremes.
+            const auto points = d.polygon.empty() ? boxCorners(d.box) : d.polygon;
+
+            std::vector<std::vector<cv::Point>> clipTo;
+            for (const auto& target : box->clip_to) {
+                const auto& o = outlines[target];
+                clipTo.insert(clipTo.end(), o.begin(), o.end());
+            }
+            boxes.push_back(toBox(points, d.label, d.score, clipTo, timestamp, config));
+        }
+    }
+    return boxes;
 }
 
 // ---------------------------- generateOverlay ----------------------------

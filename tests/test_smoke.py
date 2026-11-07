@@ -19,10 +19,8 @@ def test_job_defaults(cc) -> None:
 
 
 def test_bad_model_path_fails_fast(cc, tmp_path) -> None:
-    config = cc.CoreConfig()
-    config.nudenet_path = str(tmp_path / "does_not_exist.onnx")
     try:
-        cc.ImagePipeline(config)
+        cc.ImagePipeline(models=[{"path": str(tmp_path / "does_not_exist.onnx")}])
     except RuntimeError as e:
         assert "does_not_exist.onnx" in str(e)
     else:

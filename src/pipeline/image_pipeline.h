@@ -10,16 +10,15 @@
 
 #include <opencv2/core.hpp>
 
-#include "../config/general_config.h"
+#include "../cache_utils.h"
+#include "../config/pipeline_config.h"
 #include "../detection/detection_types.h"
-#include "../detection/runner/detection.h"
-#include "../inference/inference_worker.h"
-#include "../models/yolo/yolo_runner.h"
+#include "../detection/model_graph.h"
 #include "../types/blocking_queue.h"
 #include "../types/job.h"
 
 struct WriteTask {
-    std::variant<cv::Mat, ImageDetectionOutput>  data;
+    std::variant<cv::Mat, CacheEntries>          data;
     std::filesystem::path                        output_path;
 };
 
@@ -27,11 +26,12 @@ class ImagePipeline {
 public:
     /**
      * Loads all models immediately (throws if a model cannot be loaded).
-     * @param config       model paths, devices and thresholds
+     * @param config       the models to load (see pipeline.yml)
      * @param max_workers  number of CPU worker threads
-     * @param mode         's' (sequential: body-seg only when needed) or 'p' (parallel)
+     * @param mode         's' (one model at a time; clip_to-only models only when needed)
+     *                     or 'p' (independent models in parallel)
      */
-    explicit ImagePipeline(CoreConfig config, int max_workers = 4, char mode = 's');
+    explicit ImagePipeline(const PipelineConfig& config, int max_workers = 4, char mode = 's');
     virtual ~ImagePipeline();
 
     void start();
@@ -41,7 +41,7 @@ public:
     std::vector<std::shared_ptr<Job>> processBatch(std::vector<std::shared_ptr<Job>> jobs);
 
     [[nodiscard]] bool is_running() const { return _running.load(); }
-    [[nodiscard]] const CoreConfig& config() const { return _config; }
+    [[nodiscard]] const ModelGraph& graph() const { return *_graph; }
 
 protected:
     void processOne(std::shared_ptr<Job>& job);
@@ -52,14 +52,10 @@ private:
     void cpuWorker();
     void write_worker();
 
-    CoreConfig _config;
     int _max_workers;
     std::atomic<bool> _running{false};
 
-    std::unique_ptr<YoloRunner>      _features_model;
-    std::unique_ptr<YoloRunner>      _bodies_model;
-    std::unique_ptr<InferenceWorker> _ed_worker;
-    std::unique_ptr<ImageDetector>   _runner;
+    std::unique_ptr<ModelGraph> _graph;
 
     static constexpr int WRITE_WORKERS = 3;
 

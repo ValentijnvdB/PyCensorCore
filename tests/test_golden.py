@@ -24,7 +24,7 @@ SCORE_TOL = 0.01     # allowed score drift
 MASK_MIN_IOU = 0.99  # censored-pixel masks must overlap at least this much
 
 
-def _run(pipeline, cc, image_path: Path, config: dict, early_exit: bool = False) -> tuple[np.ndarray, dict]:
+def _run(pipeline, cc, image_path: Path, config: dict | None, early_exit: bool = False) -> tuple[np.ndarray, dict]:
     original = cv2.imread(str(image_path))
     assert original is not None, image_path
     job = cc.Job(image=original, config=config, use_cache=False, early_exit=early_exit)
@@ -40,16 +40,16 @@ def _summarise(result: dict) -> dict:
     features = sorted(
         (
             {"label": d["label"], "score": round(float(d["score"]), 4), "box": [round(float(v)) for v in d["box"]]}
-            for d in result["features"]
-            if d["score"] >= MIN_SCORE
+            for d in result["detections"]
+            if d["model"] == "nudenet" and d["score"] >= MIN_SCORE
         ),
         key=lambda d: (d["label"], -d["score"], d["box"]),
     )
     bodies = []
-    for b in result["bodies"]:
-        if b["score"] < MIN_SCORE:
+    for b in result["detections"]:
+        if b["label"] != "BODY" or b["score"] < MIN_SCORE:
             continue
-        pts = np.array(b["shape"], dtype=np.int32)
+        pts = np.array(b["polygon"], dtype=np.int32)
         x, y, w, h = cv2.boundingRect(pts)
         bodies.append({"score": round(float(b["score"]), 4), "bbox": [x, y, w, h]})
     bodies.sort(key=lambda b: -b["score"])
@@ -67,8 +67,8 @@ def _assert_close(actual: list[dict], expected: list[dict], key: str, what: str)
 
 @pytest.mark.parametrize("image", TEST_IMAGES)
 def test_detections(cc, pipelines, images_dir, update_goldens, image: str) -> None:
-    # early_exit returns the raw (unfiltered) model output.
-    _, result = _run(pipelines["s"], cc, images_dir / image, DETECTION_CONFIG, early_exit=True)
+    # Without a censor config every model runs and the raw detections are returned.
+    _, result = _run(pipelines["s"], cc, images_dir / image, DETECTION_CONFIG)
     actual = _summarise(result)
     golden = GOLDEN_DIR / f"detections_{Path(image).stem}.json"
 

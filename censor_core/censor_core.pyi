@@ -15,32 +15,26 @@ import numpy.typing as npt
 # The C++ side returns plain dicts; these aliases document their shape.
 
 class DetectionDict:
-    """Shape of a single detection returned in Job.result["features"]."""
+    """A detection returned by YoloModel.detect()."""
     label: str
     score: float
     box: tuple[float, float, float, float]  # x, y, width, height (image pixels)
-    polygon: list[tuple[int, int]]  # outline for segmentation models; empty otherwise
+    polygon: list[tuple[int, int]]  # outline for segmentation models (and eyes); empty otherwise
 
-class BodyDict:
-    """Shape of a single body detection returned in Job.result["bodies"]."""
-    shape: list[tuple[int, int]]  # polygon contour points
-    score: float
-
-class EyeDict:
-    """Shape of a single eye region returned in Job.result["eyes"]."""
-    label: str                    # e.g. "EYES_FEMALE"
-    score: float                  # score of the face the eyes were found in
-    shape: list[tuple[int, int]]  # polygon; empty if no eyes were found in the face
+class PipelineDetectionDict(DetectionDict):
+    """A detection in Job.result["detections"]."""
+    id: int              # position in the detections list
+    model: str           # stage that produced it (model name, or "landmarks")
+    parent: int | None   # id of the detection it was found in (cascades, landmarks)
 
 class ProcessedResultDict:
     """Shape of Job.result once a job has completed successfully."""
-    image: np.ndarray                      # HxWx3 uint8 BGR
+    image: np.ndarray                      # HxWx3 uint8 BGR (censored unless detection only)
     output_path: str | None
-    features: list[dict[str, Any]]         # list of DetectionDict-shaped dicts
-    bodies: list[dict[str, Any]]           # list of BodyDict-shaped dicts
-    eyes: list[dict[str, Any]]             # list of EyeDict-shaped dicts
+    detections: list[dict[str, Any]]       # PipelineDetectionDict-shaped, in pipeline order
+    cached_models: list[str]               # stages whose results came from the cache
 
-# ── CoreConfig ────────────────────────────────────────────────────────────────
+# ── YoloModel ─────────────────────────────────────────────────────────────────
 
 class YoloModel:
     """
@@ -62,15 +56,23 @@ class YoloModel:
         agnostic_nms: bool = False,
         max_det: int = 300,
         mask_threshold: float = 0.5,
-        classes: list[int] = ...,
+        classes: list[int | str] = ...,
         names: list[str] = ...,
         imgsz: int = 0,
+        labels: dict[str, str] = ...,
+        label_prefix: str = "",
     ) -> None: ...
     def detect(self, image: npt.NDArray[np.uint8], size: int = 0) -> list[DetectionDict]:
         """Runs the model on a BGR image. size sets the input size of dynamic-input models."""
         ...
     @property
-    def names(self) -> list[str]: ...
+    def names(self) -> list[str]:
+        """Output label of every class id (after labels / label_prefix)."""
+        ...
+    @property
+    def labels(self) -> list[str]:
+        """The labels this model can output (after the classes filter)."""
+        ...
     @property
     def task(self) -> Literal["detect", "segment"]: ...
     @property
@@ -81,27 +83,6 @@ class YoloModel:
     def input_size(self) -> tuple[int, int]:
         """(width, height): the fixed input size, or the default for dynamic models."""
         ...
-
-class CoreConfig:
-    """
-    Model paths, devices and confidence thresholds for one pipeline.
-    Passed to :class:`ImagePipeline` / :class:`VideoPipeline`.
-    """
-
-    nn_gpu_enabled: bool
-    nn_cuda_device_id: int
-    hd_gpu_enabled: bool
-    hd_cuda_device_id: int
-    ed_gpu_enabled: bool
-    ed_cuda_device_id: int
-    debug: bool
-    nudenet_path: str
-    hd_model: str
-    ed_model: str
-    nudenet_min_confidence: float  # model score floor (default 0.05); keep <= every min_probability
-    hd_min_confidence: float       # model score floor (default 0.05)
-
-    def __init__(self) -> None: ...
 
 # ── Job ───────────────────────────────────────────────────────────────────────
 
@@ -123,9 +104,11 @@ class Job:
         Directory for the detection cache (created if missing). ``None``
         disables caching.
     config:
-        A plain ``dict`` (converted to ``CensorConfig`` internally).
+        The censor config as a plain ``dict``. Only the models it needs run.
+        ``None``: every model runs and the detections are returned without
+        censoring.
     size:
-        Inference input size (default: 640).
+        Input size for dynamic-input models (default: 640).
     timestamp:
         Caller-supplied timestamp (e.g. video frame time in seconds).
     early_exit:
@@ -178,7 +161,7 @@ class Job:
         """Always returns ``None`` — ``CensorConfig`` is opaque on the Python side."""
         ...
     @config.setter
-    def config(self, value: dict[str, Any]) -> None: ...
+    def config(self, value: dict[str, Any] | None) -> None: ...
 
     job_id: str
     size: int
@@ -210,7 +193,7 @@ class Job:
         """
         ``None`` until the job completes.  On success contains a
         :class:`ProcessedResultDict`-shaped dict with keys
-        ``image``, ``output_path``, ``features``, ``bodies`` and ``eyes``.
+        ``image``, ``output_path``, ``detections`` and ``cached_models``.
         """
         ...
 
@@ -248,28 +231,33 @@ class JobHandle:
 
 class ImagePipeline:
     """
-    GPU-accelerated image censoring pipeline backed by a C++ thread pool and
-    ONNX Runtime / CUDA inference.
+    Image censoring pipeline: runs the configured YOLO models (and optional
+    landmark stage) with ONNX Runtime and applies the censor config.
 
     Parameters
     ----------
-    config:
-        Model paths, devices and thresholds. All models are loaded in the
-        constructor; a missing model raises ``RuntimeError``.
+    models:
+        The models, as in the ``models:`` list of a pipeline.yml. All models
+        are loaded in the constructor; errors raise ``RuntimeError``.
+    landmarks:
+        Optional landmark (eye) stage, as in ``landmarks:`` of a pipeline.yml.
+    device:
+        Default device for every model: ``"cpu"``, ``"cuda"`` or ``"cuda:N"``.
     max_workers:
         Number of CPU worker threads in the thread pool (default: 4).
     mode:
-        Pipeline mode character (default: ``'s'`` for standard).
+        ``'s'``: one model at a time, clip_to-only models only when a detection
+        needs clipping. ``'p'``: independent models run in parallel.
 
     Typical usage::
 
-        with ImagePipeline(config, max_workers=4) as pipeline:
+        with ImagePipeline.from_yaml("pipeline.yml", max_workers=4) as pipeline:
             handle = pipeline.submit(job)
             finished_job = handle.wait()
 
     Or manually::
 
-        pipeline = ImagePipeline(config, max_workers=4)
+        pipeline = ImagePipeline(models=[{"path": "models/plates.onnx"}])
         pipeline.start()
         try:
             handle = pipeline.submit(job)
@@ -280,14 +268,26 @@ class ImagePipeline:
 
     def __init__(
         self,
-        config: CoreConfig,
+        models: list[dict[str, Any]],
+        landmarks: dict[str, Any] | None = None,
+        device: str = "cpu",
         max_workers: int = 4,
         mode: str = "s",
     ) -> None: ...
 
+    @staticmethod
+    def from_yaml(path: str, max_workers: int = 4, mode: str = "s") -> ImagePipeline:
+        """Loads a pipeline.yml; relative model paths are relative to the file."""
+        ...
+
     @property
-    def config(self) -> CoreConfig:
-        """The model configuration this pipeline was created with."""
+    def models(self) -> list[str]:
+        """Stage names in pipeline order (``"landmarks"`` last, if configured)."""
+        ...
+
+    @property
+    def labels(self) -> dict[str, str]:
+        """Every label the pipeline can produce, mapped to the model that produces it."""
         ...
 
     def start(self) -> None:
@@ -369,7 +369,7 @@ class VideoJob:
     cache_base_dir:
         Root directory for binary frame-cache look-ups and writes.
     config:
-        A plain ``dict`` (converted to ``CensorConfig`` internally).
+        The censor config as a plain ``dict``. Required unless ``early_exit``.
     job_id:
         Unique identifier.  Auto-generated (UUID4) when left empty.
     size:
@@ -427,7 +427,7 @@ class VideoJob:
         """Always returns ``None`` — ``CensorConfig`` is opaque on the Python side."""
         ...
     @config.setter
-    def config(self, value: dict[str, Any]) -> None: ...
+    def config(self, value: dict[str, Any] | None) -> None: ...
 
     job_id: str
     size: int
@@ -473,7 +473,7 @@ class VideoPipeline:
     **Owned pipeline** — ``VideoPipeline`` creates and manages its own
     ``ImagePipeline`` internally::
 
-        with VideoPipeline(config, max_workers=4) as vp:
+        with VideoPipeline.from_yaml("pipeline.yml", max_workers=4) as vp:
             job = vp.submit(VideoJob("input.mp4", "output.mp4", config=cfg))
             if job.success:
                 print("Written to", job.result)
@@ -481,31 +481,23 @@ class VideoPipeline:
     **Borrowed pipeline** — wrap an existing, already-started
     ``ImagePipeline`` (useful when image and video censoring share one pool)::
 
-        with ImagePipeline(config, max_workers=4) as ip:
+        with ImagePipeline.from_yaml("pipeline.yml", max_workers=4) as ip:
             vp = VideoPipeline(ip)
             job = vp.submit(VideoJob("input.mp4", "output.mp4"))
     """
 
-    # ── owned-pipeline constructor ────────────────────────────────────────────
-    def __init__(self, config: CoreConfig, max_workers: int = 4, max_concurrent_jobs: int = 128) -> None:
+    # ── owned pipeline ────────────────────────────────────────────────────────
+    @staticmethod
+    def from_yaml(path: str, max_workers: int = 4, max_concurrent_jobs: int = 128) -> VideoPipeline:
         """
-        Create a ``VideoPipeline`` that owns its own ``ImagePipeline``.
-
-        Parameters
-        ----------
-        config:
-            Model configuration forwarded to the internal ``ImagePipeline``.
-        max_concurrent_jobs:
-            Maximum number of frames in flight at once (default: 128).
-        max_workers:
-            Number of CPU worker threads forwarded to the internal
-            ``ImagePipeline`` (default: 4).
+        Create a ``VideoPipeline`` with its own (started) ``ImagePipeline``
+        loaded from a pipeline.yml. ``max_concurrent_jobs`` is the maximum
+        number of frames in flight at once.
         """
         ...
 
-    # ── borrowed-pipeline constructor ─────────────────────────────────────────
-    # overload resolved by pybind11 at runtime based on argument type
-    def __init__(self, pipeline: ImagePipeline, max_concurrent_jobs: int = 128) -> None:  # type: ignore[misc]
+    # ── borrowed pipeline ─────────────────────────────────────────────────────
+    def __init__(self, pipeline: ImagePipeline, max_concurrent_jobs: int = 128) -> None:
         """
         Wrap an already-started :class:`ImagePipeline`.
 

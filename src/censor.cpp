@@ -9,7 +9,6 @@
 #include "draw/overlay.h"
 #include "draw/inverse.h"
 #include "box/box_utils.h"
-#include "config/general_config.h"
 #include "draw/watermark.h"
 
 

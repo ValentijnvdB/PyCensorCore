@@ -10,7 +10,6 @@
 #include "video_job.h"
 #include "../pipeline/image_pipeline.h"
 #include "../cache_utils.h"
-#include "../detection/runner/detection.h"
 
 
 /**
@@ -40,7 +39,7 @@ public:
      * @param max_workers  forwarded to ImagePipeline constructor.
      * @param max_concurrent_jobs maximum active jobs at the time
      */
-    explicit VideoPipeline(CoreConfig config, int max_workers, int max_concurrent_jobs);
+    explicit VideoPipeline(const PipelineConfig& config, int max_workers, int max_concurrent_jobs);
 
     /**
      * Create a VideoPipeline that wraps an existing, already-started ImagePipeline.
@@ -64,23 +63,26 @@ private:
     void submitImpl(VideoJob &job, const std::filesystem::path &avi_path) const;
 
     // Detection pass --------------------------------
-    VideoDetectionOutput runDetection(
-        const VideoJob              &job,
-        cv::VideoCapture            &cap,
-        double                       video_fps,
-        int                          num_frames,
-        const VideoDetectionOutput  &existing_cache) const;
+    /** Analyses the frames whose cached detections are incomplete; updates `cache`. */
+    void runDetection(
+        const VideoJob                           &job,
+        cv::VideoCapture                         &cap,
+        double                                    video_fps,
+        int                                       num_frames,
+        VideoCache                               &cache,
+        const std::map<std::string, std::string> &fingerprints) const;
 
     // Censor pass --------------------------------
-    static void applyCensor(
-        const VideoJob              &job,
-        cv::VideoCapture            &cap,
-        const std::filesystem::path &avi_path,
-        const VideoDetectionOutput  &cache,
-        int                          num_frames,
-        int                          vid_w,
-        int                          vid_h,
-        double                       video_fps) ;
+    void applyCensor(
+        const VideoJob                           &job,
+        cv::VideoCapture                         &cap,
+        const std::filesystem::path              &avi_path,
+        const VideoCache                         &cache,
+        const std::map<std::string, std::string> &fingerprints,
+        int                                       num_frames,
+        int                                       vid_w,
+        int                                       vid_h,
+        double                                    video_fps) const;
 
     // ffmpeg helpers --------------------------------
     static void writeVideo(

@@ -1,47 +1,43 @@
 #ifndef CENSORCORE_CACHE_UTILS_H
 #define CENSORCORE_CACHE_UTILS_H
+
 #include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
-#include "config/general_config.h"
-#include "detection/runner/detection.h"
+#include "detection/detection_types.h"
 
-// Maps frame_number -> detections for all cached frames of a single video.
-using VideoDetectionOutput = std::map<unsigned int, ImageDetectionOutput>;
+/** The cached result of one stage, valid while the stage's fingerprint matches. */
+struct CachedStage {
+    std::string            fingerprint;
+    std::vector<Detection> detections;
+};
 
-// The cache records the confidence thresholds it was written with; entries
-// written with a *higher* threshold than `config` are discarded on read.
+/** Cached stages of one image (or video frame), by stage name. */
+using CacheEntries = std::map<std::string, CachedStage>;
 
-/**
- * Checks path, if exists, reads and returns the content.
- * otherwise, return ProcessedOutput where all optionals are not set.
- * @param path the path to the cache file.
- * @return the content of the cache or empty file.
- */
-ImageDetectionOutput readImageCache(const std::optional<std::string>& path, const CoreConfig& config);
+/** Cached stages of every analysed frame of a video, by frame number. */
+using VideoCache = std::map<unsigned int, CacheEntries>;
 
-/**
- * Write content to path as binary
- * @param path the path to write to
- * @param data the data to write
- */
-void writeImageCache(const std::optional<std::string>& path, const ImageDetectionOutput& data, const CoreConfig& config);
+/** The entries whose fingerprint matches the current pipeline. */
+StageDetections cachedDetections(const CacheEntries& entries, const std::map<std::string, std::string>& fingerprints);
 
-/**
- * Reads the cache at path and returns the content.
- * If not exists, returns an empty VideoDetectionOutput.
- * @param path the cache file
- * @return the content of path, or empty VideoDetectionOutput.
- */
-VideoDetectionOutput readVideoCache(const std::filesystem::path &path, const CoreConfig& config);
+/** Stores the current pipeline's detections in `entries` (other entries are kept). */
+void updateCache(CacheEntries& entries, const StageDetections& detections,
+                 const std::map<std::string, std::string>& fingerprints);
 
-/**
- * Write data to path as binary
- * @param path the cache file to write to
- * @param data the data to write
- */
-void writeVideoCache(const std::filesystem::path &path, const VideoDetectionOutput &data, const CoreConfig& config);
+/** Reads an image cache file; empty if missing, unreadable or from another version. */
+CacheEntries readImageCache(const std::optional<std::filesystem::path>& path);
+
+/** Writes an image cache file, creating its folder. */
+void writeImageCache(const std::filesystem::path& path, const CacheEntries& entries);
+
+/** Reads a video cache file; empty if missing, unreadable or from another version. */
+VideoCache readVideoCache(const std::filesystem::path& path);
+
+/** Writes a video cache file, creating its folder. */
+void writeVideoCache(const std::filesystem::path& path, const VideoCache& cache);
 
 #endif //CENSORCORE_CACHE_UTILS_H

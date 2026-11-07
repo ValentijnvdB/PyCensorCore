@@ -154,7 +154,10 @@ add_library(lib_censor_core SHARED
         # config
         src/config/censor_config.h
         src/config/censor_config.cpp
-        src/config/general_config.h
+        src/config/config_utils.h
+        src/config/config_utils.cpp
+        src/config/pipeline_config.h
+        src/config/pipeline_config.cpp
 
         # types
         src/types/blocking_queue.h
@@ -173,20 +176,14 @@ add_library(lib_censor_core SHARED
         src/draw/watermark.h
 
         # detection
-        src/detection/runner/detection.h
-        src/detection/runner/detection.cpp
-        src/detection/runner/sequential.cpp
-        src/detection/runner/sequential.h
-        src/detection/runner/parallel.cpp
-        src/detection/runner/parallel.h
+        src/detection/model_graph.h
+        src/detection/model_graph.cpp
         src/detection/process.cpp
         src/detection/process.h
 
         # pipeline
         src/pipeline/image_pipeline.cpp
         src/pipeline/image_pipeline.h
-        src/pipeline/pipeline_utils.cpp
-        src/pipeline/pipeline_utils.h
 
         # geometry
         src/geometry/polygon.h
