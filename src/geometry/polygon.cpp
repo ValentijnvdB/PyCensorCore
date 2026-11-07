@@ -39,6 +39,10 @@ double polygonArea(const Polygon& poly) {
 }
 
 bool polygonsIntersect(const Polygon& a, const Polygon& b) {
+    if (a.empty() || b.empty()) return false;
+    // Cheap rejection: polygons whose bounding rects don't overlap can't intersect.
+    // boundingRect is inclusive of the max point, so touching shapes still go to Clipper.
+    if ((cv::boundingRect(a) & cv::boundingRect(b)).empty()) return false;
     return !Intersect(PathsD{toPathD(a)}, PathsD{toPathD(b)}, FillRule::NonZero).empty();
 }
 

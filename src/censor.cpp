@@ -21,21 +21,15 @@ void applyCensorBoxes(cv::Mat &image, std::vector<Box> &boxes, const CensorConfi
         return a.censor_priority < b.censor_priority;
     });
 
-    // split into inverse and normal boxes
-    // and store the ones that need a border
-    std::vector<Box> inverse_boxes;
-    std::vector<Box> normal_boxes;
-    std::vector<Box> w_border;
+    // split into inverse and normal boxes, and note the ones that need a border.
+    // Pointers, not copies: this runs per video frame and a Box carries strings and a polygon.
+    std::vector<const Box*> inverse_boxes;
+    std::vector<const Box*> normal_boxes;
+    std::vector<const Box*> w_border;
     for (const Box& b : boxes) {
-        if (b.inverse) {
-            inverse_boxes.emplace_back(b);
-        } else {
-            normal_boxes.emplace_back(b);
-        }
-
-        if (b.border.has_value()) {
-            w_border.emplace_back(b);
-        }
+        (b.inverse ? inverse_boxes : normal_boxes).push_back(&b);
+        if (b.border.has_value())
+            w_border.push_back(&b);
     }
 
     // First, we apply the inverse censor
@@ -44,20 +38,27 @@ void applyCensorBoxes(cv::Mat &image, std::vector<Box> &boxes, const CensorConfi
     }
 
     // Second, apply normal censor
-    for (const Box& b : normal_boxes) {
-        drawCensorBox(image, b);
+    for (const Box* b : normal_boxes) {
+        drawCensorBox(image, *b);
     }
 
-    // merge overlapping borders
-    if (config.merge_overlapping_borders) {
-        std::vector<Box> result;
-        mergeBoxes(w_border, result);
-        w_border = result;
-    }
+    // Borders, merged where they overlap. Only merging needs copies.
+    if (config.merge_overlapping_borders && w_border.size() > 1) {
+        std::vector<Box> to_merge;
+        to_merge.reserve(w_border.size());
+        for (const Box* b : w_border) to_merge.push_back(*b);
 
-    for (const Box& b : w_border) {
-        auto [color, thickness] = b.border.value();
-        drawBorder(image, b.polygon, color, thickness);
+        std::vector<Box> merged;
+        mergeBoxes(std::move(to_merge), merged);
+        for (const Box& b : merged) {
+            auto [color, thickness] = b.border.value();
+            drawBorder(image, b.polygon, color, thickness);
+        }
+    } else {
+        for (const Box* b : w_border) {
+            auto [color, thickness] = b->border.value();
+            drawBorder(image, b->polygon, color, thickness);
+        }
     }
 
     // apply overlay

@@ -1,9 +1,13 @@
 #include "overlay.h"
 
+#include <memory>
+#include <mutex>
 #include <random>
+#include <unordered_map>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/core/types.hpp>
+#include <opencv2/core/utility.hpp>
 
 #include "../config/censor_config.h"
 
@@ -103,6 +107,53 @@ void applyTextOverlay(cv::Mat &image, const std::variant<OvText, OvSticker>& con
 }
 
 
+// -------------------------------- Sticker cache --------------------------------
+
+namespace {
+
+/// A decoded sticker. `alpha` is empty when the file has no alpha channel.
+struct Sticker {
+    cv::Mat bgr;
+    cv::Mat alpha;
+};
+
+/**
+ * Decode each sticker file once. Videos draw the same sticker on every frame,
+ * so reading it from disk per box per frame dominated the overlay cost.
+ * Failed reads are cached too (as nullptr) so a missing file is not retried
+ * every frame.
+ */
+std::shared_ptr<const Sticker> loadSticker(const std::string& path) {
+    static std::mutex mutex;
+    static std::unordered_map<std::string, std::shared_ptr<const Sticker>> cache;
+
+    {
+        std::lock_guard lock(mutex);
+        if (const auto it = cache.find(path); it != cache.end())
+            return it->second;
+    }
+
+    // Decode outside the lock; a concurrent decode of the same file is harmless.
+    std::shared_ptr<const Sticker> sticker;
+    if (const cv::Mat image = cv::imread(path, cv::IMREAD_UNCHANGED); !image.empty()) {
+        auto s = std::make_shared<Sticker>();
+        if (image.channels() == 4) {
+            s->bgr.create(image.size(), CV_MAKETYPE(image.depth(), 3));
+            cv::mixChannels(image, s->bgr, {0, 0, 1, 1, 2, 2});
+            cv::extractChannel(image, s->alpha, 3);
+        } else {
+            s->bgr = image;
+        }
+        sticker = std::move(s);
+    }
+
+    std::lock_guard lock(mutex);
+    return cache.try_emplace(path, std::move(sticker)).first->second;
+}
+
+} // namespace
+
+
 void applyStickerOverlayAlpha(cv::Mat &image,
                               const cv::Mat &stickerResized,
                               const cv::Mat &alphaResized,
@@ -122,51 +173,49 @@ void applyStickerOverlayAlpha(cv::Mat &image,
     const int w  = x1 - x0;
     const int h  = y1 - y0;
 
-    cv::Mat roi         = image(cv::Rect(x0, y0, w, h));
-    cv::Mat stickerRoi  = stickerResized(cv::Rect(sx, sy, w, h));
-    cv::Mat alphaRoi    = alphaResized(cv::Rect(sx, sy, w, h));
+    cv::Mat roi              = image(cv::Rect(x0, y0, w, h));
+    const cv::Mat stickerRoi = stickerResized(cv::Rect(sx, sy, w, h));
+    const cv::Mat alphaRoi   = alphaResized(cv::Rect(sx, sy, w, h));
 
-    // Normalize alpha to [0, 1] as float
-    cv::Mat alpha;
-    alphaRoi.convertTo(alpha, CV_32F, 1.0 / 255.0);
+    if (roi.type() != CV_8UC3 || stickerRoi.type() != CV_8UC3 || alphaRoi.type() != CV_8UC1)
+        return;
 
-    // Blend each channel
-    std::vector<cv::Mat> roiChannels, stickerChannels;
-    cv::split(roi, roiChannels);
-    cv::split(stickerRoi, stickerChannels);
-
-    for (int c = 0; c < 3; ++c) {
-        cv::Mat roiF, stickerF;
-        roiChannels[c].convertTo(roiF, CV_32F);
-        stickerChannels[c].convertTo(stickerF, CV_32F);
-
-        cv::Mat blended = (1.0f - alpha).mul(roiF) + alpha.mul(stickerF);
-        blended.convertTo(roiChannels[c], CV_8U);
-    }
-
-    cv::merge(roiChannels, roi);
-    roi.copyTo(image(cv::Rect(x0, y0, w, h)));
+    // dst = (a * src + (255 - a) * dst) / 255, rounded, in one integer pass.
+    cv::parallel_for_(cv::Range(0, h), [&](const cv::Range& rows) {
+        for (int y = rows.start; y < rows.end; ++y) {
+            uchar*       d = roi.ptr<uchar>(y);
+            const uchar* s = stickerRoi.ptr<uchar>(y);
+            const uchar* a = alphaRoi.ptr<uchar>(y);
+            for (int x = 0; x < w; ++x, d += 3, s += 3) {
+                const int ai = a[x];
+                if (ai == 0) continue;
+                if (ai == 255) { d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; continue; }
+                const int bi = 255 - ai;
+                for (int c = 0; c < 3; ++c) {
+                    const int v = ai * s[c] + bi * d[c] + 127;
+                    d[c] = static_cast<uchar>((v + (v >> 8) + 1) >> 8);   // == v / 255 for v < 65536
+                }
+            }
+        }
+    });
 }
 
 
 void applyStickerOverlay(cv::Mat &image, const std::variant<OvText, OvSticker>& config,
     const std::string& sticker_path, const std::vector<cv::Point>& polygon) {
-    if (!std::holds_alternative<OvSticker>(config))
+    if (!std::holds_alternative<OvSticker>(config) || polygon.empty())
         return;
 
-
-    cv::Mat stickerImage = cv::imread(sticker_path, cv::IMREAD_UNCHANGED);
-    if (stickerImage.empty())
+    const auto sticker = loadSticker(sticker_path);
+    if (!sticker)
         return;
-
-    const int stickerChannels = stickerImage.channels();
 
     const auto [minX, minY, maxX, maxY] = polygonBounds(polygon);
     const int box_width  = maxX - minX;
     const int box_height = maxY - minY;
 
-    const int sticker_h = stickerImage.rows;
-    const int sticker_w = stickerImage.cols;
+    const int sticker_h = sticker->bgr.rows;
+    const int sticker_w = sticker->bgr.cols;
     const float aspect = static_cast<float>(sticker_w) / sticker_h;
 
     int new_w, new_h;
@@ -184,22 +233,14 @@ void applyStickerOverlay(cv::Mat &image, const std::variant<OvText, OvSticker>& 
     const int x_offset = minX + (box_width  - new_w) / 2;
     const int y_offset = minY + (box_height - new_h) / 2;
 
-    if (stickerChannels == 4) {
-        // Split BGR and alpha, resize each independently
-        cv::Mat bgr, alpha;
-        cv::mixChannels({stickerImage}, std::vector<cv::Mat>{bgr = cv::Mat(stickerImage.rows, stickerImage.cols, CV_8UC3)},
-                        {0,0, 1,1, 2,2});
-        cv::extractChannel(stickerImage, alpha, 3);
+    cv::Mat bgrResized;
+    cv::resize(sticker->bgr, bgrResized, {new_w, new_h}, 0, 0, cv::INTER_LINEAR);
 
-        cv::Mat bgrResized, alphaResized;
-        cv::resize(bgr,   bgrResized,   {new_w, new_h}, 0, 0, cv::INTER_LINEAR);
-        cv::resize(alpha, alphaResized, {new_w, new_h}, 0, 0, cv::INTER_LINEAR);
-
+    if (!sticker->alpha.empty()) {
+        cv::Mat alphaResized;
+        cv::resize(sticker->alpha, alphaResized, {new_w, new_h}, 0, 0, cv::INTER_LINEAR);
         applyStickerOverlayAlpha(image, bgrResized, alphaResized, x_offset, y_offset, new_w, new_h);
     } else {
-        cv::Mat stickerResized;
-        cv::resize(stickerImage, stickerResized, {new_w, new_h}, 0, 0, cv::INTER_LINEAR);
-
         // Clip to image bounds
         const int x0 = std::max(0, x_offset);
         const int y0 = std::max(0, y_offset);
@@ -207,7 +248,7 @@ void applyStickerOverlay(cv::Mat &image, const std::variant<OvText, OvSticker>& 
         const int y1 = std::min(image.rows, y_offset + new_h);
 
         if (x0 < x1 && y0 < y1) {
-            stickerResized(cv::Rect(x0 - x_offset, y0 - y_offset, x1 - x0, y1 - y0))
+            bgrResized(cv::Rect(x0 - x_offset, y0 - y_offset, x1 - x0, y1 - y0))
                 .copyTo(image(cv::Rect(x0, y0, x1 - x0, y1 - y0)));
         }
     }

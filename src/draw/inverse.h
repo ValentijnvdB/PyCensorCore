@@ -16,7 +16,7 @@
  * @param boxes  Boxes whose polygons mark the regions to preserve
  * @param config Censoring configuration (inverse_censor_style is used)
  */
-void applyInverseCensorImage(cv::Mat& image, const std::vector<Box>& boxes, const CensorConfig& config);
+void applyInverseCensorImage(cv::Mat& image, const std::vector<const Box*>& boxes, const CensorConfig& config);
 
 
 #endif //CENSORCORE_INVERSE_H
