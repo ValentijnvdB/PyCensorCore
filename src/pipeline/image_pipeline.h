@@ -14,6 +14,7 @@
 #include "../detection/detection_types.h"
 #include "../detection/runner/detection.h"
 #include "../inference/inference_worker.h"
+#include "../models/yolo/yolo_runner.h"
 #include "../types/blocking_queue.h"
 #include "../types/job.h"
 
@@ -55,8 +56,8 @@ private:
     int _max_workers;
     std::atomic<bool> _running{false};
 
-    std::unique_ptr<InferenceWorker> _nudenet_worker;
-    std::unique_ptr<InferenceWorker> _hd_worker;
+    std::unique_ptr<YoloRunner>      _features_model;
+    std::unique_ptr<YoloRunner>      _bodies_model;
     std::unique_ptr<InferenceWorker> _ed_worker;
     std::unique_ptr<ImageDetector>   _runner;
 

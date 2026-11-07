@@ -55,14 +55,27 @@ ImagePipeline::ImagePipeline(CoreConfig config, const int max_workers, const cha
     : _config(std::move(config)),
       _max_workers(max_workers)
 {
-    _nudenet_worker = std::make_unique<InferenceWorker>(std::make_unique<OnnxSession>(
-        _config.nudenet_path, Device{_config.nudenet_gpu_enabled, _config.nn_cuda_device_id}, "NudeNet"));
-    _hd_worker = std::make_unique<InferenceWorker>(std::make_unique<OnnxSession>(
-        _config.hd_model, Device{_config.hd_gpu_enabled, _config.hd_cuda_device_id}, "HumanDetection"));
+    // Options reproduce the v1 NudeNet v3 / human-segmentation behaviour.
+    YoloOptions features;
+    features.resize         = ResizeMode::Rect;
+    features.min_confidence = _config.nudenet_min_confidence;
+    features.nms_iou        = 0.75f;
+    features.agnostic_nms   = true;
+    features.max_det        = 0;  // v1 had no limit
+    _features_model = std::make_unique<YoloRunner>(
+        "NudeNet", _config.nudenet_path, Device{_config.nudenet_gpu_enabled, _config.nn_cuda_device_id}, features);
+
+    YoloOptions bodies;
+    bodies.resize         = ResizeMode::Stretch;
+    bodies.min_confidence = _config.hd_min_confidence;
+    bodies.classes        = {0};  // COCO 'person'
+    _bodies_model = std::make_unique<YoloRunner>(
+        "HumanDetection", _config.hd_model, Device{_config.hd_gpu_enabled, _config.hd_cuda_device_id}, bodies);
+
     _ed_worker = std::make_unique<InferenceWorker>(std::make_unique<OnnxSession>(
         _config.ed_model, Device{_config.ed_gpu_enabled, _config.ed_cuda_device_id}, "EyeDetection"));
 
-    const DetectionWorkers workers{_nudenet_worker.get(), _hd_worker.get(), _ed_worker.get()};
+    const DetectionModels workers{_features_model.get(), _bodies_model.get(), _ed_worker.get()};
 
     if (!(mode == 's' or mode == 'p')) {
         std::cerr << "WARNING: mode should be s or p. Was" << mode << ". Falling back to 's'." << std::endl;
@@ -90,8 +103,8 @@ void ImagePipeline::start() {
     for (int i = 0; i < _max_workers; ++i)
         _cpu_workers.emplace_back(&ImagePipeline::cpuWorker, this);
 
-    _nudenet_worker->start();
-    _hd_worker->start();
+    _features_model->start();
+    _bodies_model->start();
     _ed_worker->start();
 
     for (int i = 0; i < WRITE_WORKERS; ++i)
@@ -109,8 +122,8 @@ void ImagePipeline::stop() {
         if (t.joinable()) t.join();
     _cpu_workers.clear();
 
-    _nudenet_worker->stop();
-    _hd_worker->stop();
+    _features_model->stop();
+    _bodies_model->stop();
     _ed_worker->stop();
 
     // Sentinel for each writer thread.

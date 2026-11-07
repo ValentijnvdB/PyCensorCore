@@ -13,7 +13,7 @@ struct Detection {
     std::string label;
     float score;
     std::array<float, 4> box; // [x, y, w, h] in original image space
-
+    std::vector<cv::Point> polygon; // outline in original image space; empty for detect-only models
 };
 
 struct Body {

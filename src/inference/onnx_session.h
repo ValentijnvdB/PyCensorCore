@@ -42,6 +42,9 @@ public:
     /** Shape of the first input; dynamic dimensions are -1. */
     [[nodiscard]] const std::vector<int64_t>& inputShape() const { return _inputShape; }
 
+    /** Shapes of all outputs; dynamic dimensions are -1. */
+    [[nodiscard]] const std::vector<std::vector<int64_t>>& outputShapes() const { return _outputShapes; }
+
     /** Custom metadata stored in the model (e.g. Ultralytics' names, imgsz, task). */
     [[nodiscard]] const std::map<std::string, std::string>& metadata() const { return _metadata; }
 
@@ -50,6 +53,7 @@ private:
     std::unique_ptr<Impl>               _impl;
     std::string                         _name;
     std::vector<int64_t>                _inputShape;
+    std::vector<std::vector<int64_t>>   _outputShapes;
     std::map<std::string, std::string>  _metadata;
 };
 

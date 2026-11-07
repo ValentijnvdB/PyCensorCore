@@ -56,8 +56,10 @@ OnnxSession::OnnxSession(const std::string& modelPath, const Device& device, std
 
     const size_t numOutputs = session.GetOutputCount();
     _impl->outputNameStrs.reserve(numOutputs);
-    for (size_t i = 0; i < numOutputs; ++i)
+    for (size_t i = 0; i < numOutputs; ++i) {
         _impl->outputNameStrs.emplace_back(session.GetOutputNameAllocated(i, allocator).get());
+        _outputShapes.push_back(session.GetOutputTypeInfo(i).GetTensorTypeAndShapeInfo().GetShape());
+    }
     for (const auto& s : _impl->outputNameStrs)
         _impl->outputNames.push_back(s.c_str());
 

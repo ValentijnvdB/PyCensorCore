@@ -9,9 +9,8 @@
 
 #include "../../config/general_config.h"
 #include "../../inference/inference_worker.h"
+#include "../../models/yolo/yolo_runner.h"
 #include "../../types/job.h"
-
-constexpr int HD_INPUT_SIZE = 640;
 
 struct ImageDetectionOutput {
     std::optional<std::vector<Detection>> features;
@@ -19,27 +18,23 @@ struct ImageDetectionOutput {
     std::optional<std::vector<Eye>> eyes;
 };
 
-/** The inference workers a detector submits to. Owned by the ImagePipeline. */
-struct DetectionWorkers {
-    InferenceWorker* nudenet = nullptr;
-    InferenceWorker* hd      = nullptr;
-    InferenceWorker* ed      = nullptr;
+/** The models a detector uses. Owned by the ImagePipeline. */
+struct DetectionModels {
+    YoloRunner*      features = nullptr;  // e.g. NudeNet
+    YoloRunner*      bodies   = nullptr;  // person segmentation
+    InferenceWorker* eyes     = nullptr;  // PFLD landmarks
 };
 
 class ImageDetector {
 public:
-    ImageDetector(const CoreConfig& config, const DetectionWorkers& workers)
-        : _config(config), _workers(workers) {}
+    ImageDetector(const CoreConfig& config, const DetectionModels& models)
+        : _config(config), _models(models) {}
     virtual ~ImageDetector() = default;
 
     virtual bool analyze(std::shared_ptr<Job>& job, ImageDetectionOutput& detection) = 0;
 
 protected:
-    /** A model request in flight: the future plus the input shape needed to post-process it. */
-    struct Pending {
-        std::future<InferenceResult> future;
-        std::vector<int64_t>         shape;
-    };
+    using Pending = YoloRunner::Pending;
 
     Pending submitFeatures(const Job& job) const;
     bool    collectFeatures(Job& job, ImageDetectionOutput& detection, Pending& pending) const;
@@ -50,7 +45,7 @@ protected:
     void detectEyes(std::shared_ptr<Job>& job, ImageDetectionOutput& detection) const;
 
     const CoreConfig& _config;
-    DetectionWorkers  _workers;
+    DetectionModels   _models;
 };
 
 /** Whether a censor config needs body segmentation. */

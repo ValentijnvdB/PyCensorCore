@@ -2,10 +2,10 @@
 
 
 constexpr uint32_t IMG_CACHE_MAGIC    = 0x56494D47u;
-constexpr uint32_t IMG_CACHE_VERSION  = 3u;  // 3: Eye.score; bodies are people only
+constexpr uint32_t IMG_CACHE_VERSION  = 4u;  // 3: Eye.score, people-only bodies; 4: Detection.polygon
 
 constexpr uint32_t VID_CACHE_MAGIC    = 0x56434348u;
-constexpr uint32_t VID_CACHE_VERSION  = 3u;
+constexpr uint32_t VID_CACHE_VERSION  = 4u;
 
 // ── RAII FILE guard ───────────────────────────────────────────────────────────
 
@@ -31,10 +31,19 @@ static void writeString(std::FILE *f, const std::string &s) {
     if (len) std::fwrite(s.data(), 1, len, f);
 }
 
+static void writePolygon(std::FILE *f, const std::vector<cv::Point> &poly) {
+    writeRaw(f, static_cast<uint32_t>(poly.size()));
+    for (const auto &pt : poly) {
+        writeRaw(f, static_cast<int32_t>(pt.x));
+        writeRaw(f, static_cast<int32_t>(pt.y));
+    }
+}
+
 static void writeDetection(std::FILE *f, const Detection &d) {
     writeString(f, d.label);
     writeRaw(f, d.score);
     std::fwrite(d.box.data(), sizeof(float), 4, f);
+    writePolygon(f, d.polygon);
 }
 
 static void writeBody(std::FILE *f, const Body &b) {
@@ -73,11 +82,23 @@ static bool readString(std::FILE *f, std::string &out) {
     return true;
 }
 
+static bool readPolygon(std::FILE *f, std::vector<cv::Point> &poly) {
+    uint32_t n = 0;
+    if (!readRaw(f, n)) return false;
+    poly.resize(n);
+    for (auto &pt : poly) {
+        int32_t x = 0, y = 0;
+        if (!readRaw(f, x) || !readRaw(f, y)) return false;
+        pt = cv::Point(x, y);
+    }
+    return true;
+}
+
 static bool readDetection(std::FILE *f, Detection &d) {
     if (!readString(f, d.label))                             return false;
     if (!readRaw(f, d.score))                                return false;
     if (std::fread(d.box.data(), sizeof(float), 4, f) != 4) return false;
-    return true;
+    return readPolygon(f, d.polygon);
 }
 
 static bool readBody(std::FILE *f, Body &b) {

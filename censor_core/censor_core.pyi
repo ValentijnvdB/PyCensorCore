@@ -18,6 +18,7 @@ class DetectionDict:
     label: str
     score: float
     box: tuple[float, float, float, float]  # x, y, width, height (image pixels)
+    polygon: list[tuple[int, int]]  # outline for segmentation models; empty otherwise
 
 class BodyDict:
     """Shape of a single body detection returned in Job.result["bodies"]."""

@@ -4,9 +4,6 @@
 
 #include "../../models/eye_detection/eye_detection.h"
 #include "../../models/eye_detection/ed_postprocess.h"
-#include "../../models/human_detection/hd_postprocess.h"
-#include "../../models/nudenet/v3.h"
-#include "../../models/yolo.h"
 
 
 bool requiresBodySegmentation(const std::vector<Detection>& features, const std::map<std::string, CensorBox>& featuresToCensor) {
@@ -41,15 +38,15 @@ bool wantsEyes(const CensorConfig& config) {
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-/** Waits for a request; on error marks the job failed and returns nullopt. */
-static std::optional<DetectorOutput> awaitSingle(Job& job, std::future<InferenceResult>& future) {
-    InferenceResult result = future.get();
-    if (result.error.has_value() || result.outputs.size() != 1) {
+/** Collects a runner's result; on error marks the job failed and returns nullopt. */
+static std::optional<std::vector<Detection>> collect(const YoloRunner& runner, Job& job, YoloRunner::Pending& pending) {
+    try {
+        return runner.collect(pending);
+    } catch (const std::exception& e) {
         job.success = false;
-        job.error   = result.error.value_or("inference returned no output");
+        job.error   = e.what();
         return std::nullopt;
     }
-    return std::move(result.outputs.front());
 }
 
 // ---------------------------------------------------------------------------
@@ -57,38 +54,33 @@ static std::optional<DetectorOutput> awaitSingle(Job& job, std::future<Inference
 // ---------------------------------------------------------------------------
 
 ImageDetector::Pending ImageDetector::submitFeatures(const Job& job) const {
-    InferenceInput input;
-    nudenet_v3::prepareImage(job.image, job.size, input.data, input.shape);
-    auto shape = input.shape;
-
-    std::vector<InferenceInput> inputs;
-    inputs.push_back(std::move(input));
-    return {_workers.nudenet->submit(std::move(inputs)), std::move(shape)};
+    return _models.features->submit(job.image, job.size);
 }
 
 bool ImageDetector::collectFeatures(Job& job, ImageDetectionOutput& detection, Pending& pending) const {
-    auto output = awaitSingle(job, pending.future);
-    if (!output) return false;
-    detection.features = nudenet_v3::postprocess(
-        *output, job.image.size(), pending.shape, _config.nudenet_min_confidence);
+    auto features = collect(*_models.features, job, pending);
+    if (!features) return false;
+    detection.features = std::move(*features);
     return true;
 }
 
 // ---------------------------------------------------------------------------
-// Bodies (human segmentation)
+// Bodies (person segmentation)
 // ---------------------------------------------------------------------------
 
 ImageDetector::Pending ImageDetector::submitBodies(const Job& job) const {
-    std::vector<int64_t> shape = {1, 3, HD_INPUT_SIZE, HD_INPUT_SIZE};
-    std::vector<InferenceInput> inputs;
-    inputs.push_back({prepareImageForYolo(job.image, shape), shape});
-    return {_workers.hd->submit(std::move(inputs)), std::move(shape)};
+    return _models.bodies->submit(job.image, 0);
 }
 
 bool ImageDetector::collectBodies(Job& job, ImageDetectionOutput& detection, Pending& pending) const {
-    auto output = awaitSingle(job, pending.future);
-    if (!output) return false;
-    detection.bodies = postprocessHD(*output, job.image.size(), pending.shape, _config.hd_min_confidence);
+    auto people = collect(*_models.bodies, job, pending);
+    if (!people) return false;
+
+    std::vector<Body> bodies;
+    for (auto& p : *people)
+        if (!p.polygon.empty())
+            bodies.push_back(Body{.bodyShape = std::move(p.polygon), .score = p.score});
+    detection.bodies = std::move(bodies);
     return true;
 }
 
@@ -151,7 +143,7 @@ void ImageDetector::detectEyes(std::shared_ptr<Job>& job, ImageDetectionOutput &
         for (auto& crop : croppedFaces)
             inputs.push_back({std::move(crop.inputData), crop.inputShape});
 
-        InferenceResult edResult = _workers.ed->submit(std::move(inputs)).get();
+        InferenceResult edResult = _models.eyes->submit(std::move(inputs)).get();
         if (edResult.error.has_value()) {
             std::cerr << "[" << job->job_id << "] Eye detection failed: "
                       << edResult.error.value() << "\n";

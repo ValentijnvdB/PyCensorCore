@@ -199,15 +199,10 @@ add_library(lib_censor_core SHARED
         src/inference/inference_worker.cpp
 
         # models
-        src/models/yolo.cpp
-        src/models/yolo.h
-
-        src/models/nudenet/labels.h
-        src/models/nudenet/v3.cpp
-        src/models/nudenet/v3.h
-
-        src/models/human_detection/hd_postprocess.cpp
-        src/models/human_detection/hd_postprocess.h
+        src/models/yolo/yolo_model.h
+        src/models/yolo/yolo_model.cpp
+        src/models/yolo/yolo_runner.h
+        src/models/yolo/yolo_runner.cpp
 
         src/models/eye_detection/eye_detection.cpp
         src/models/eye_detection/eye_detection.h
