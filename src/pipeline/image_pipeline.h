@@ -1,4 +1,3 @@
-// pipeline.h
 #pragma once
 
 #include <atomic>
@@ -6,31 +5,32 @@
 #include <future>
 #include <memory>
 #include <thread>
+#include <variant>
 #include <vector>
 
 #include <opencv2/core.hpp>
 
+#include "../config/general_config.h"
+#include "../detection/detection_types.h"
+#include "../detection/runner/detection.h"
+#include "../inference/inference_worker.h"
 #include "../types/blocking_queue.h"
 #include "../types/job.h"
-#include "../detection/runner/detection.h"
-
-#include "../detection/detection_types.h"
-
-#include "../models/nudenet/generic.h"
-
-using OptionalJob                   = std::optional<std::shared_ptr<Job>>;
-using OptionalNudeNetRequest        = std::optional<std::shared_ptr<NudeNetRequest>>;
-using OptionalHDRequest             = std::optional<std::shared_ptr<HDRequest>>;
-using OptionalEDRequest             = std::optional<std::shared_ptr<EDRequest>>;
 
 struct WriteTask {
     std::variant<cv::Mat, ImageDetectionOutput>  data;
-    std::filesystem::path                   output_path;
+    std::filesystem::path                        output_path;
 };
 
 class ImagePipeline {
 public:
-    explicit ImagePipeline(int max_workers = 4, char mode = 's');
+    /**
+     * Loads all models immediately (throws if a model cannot be loaded).
+     * @param config       model paths, devices and thresholds
+     * @param max_workers  number of CPU worker threads
+     * @param mode         's' (sequential: body-seg only when needed) or 'p' (parallel)
+     */
+    explicit ImagePipeline(CoreConfig config, int max_workers = 4, char mode = 's');
     virtual ~ImagePipeline();
 
     void start();
@@ -39,35 +39,26 @@ public:
     std::future<std::shared_ptr<Job>> submit(std::shared_ptr<Job> job);
     std::vector<std::shared_ptr<Job>> processBatch(std::vector<std::shared_ptr<Job>> jobs);
 
-    bool is_running() const { return _running.load(); }
+    [[nodiscard]] bool is_running() const { return _running.load(); }
+    [[nodiscard]] const CoreConfig& config() const { return _config; }
 
 protected:
     void processOne(std::shared_ptr<Job>& job);
 
-    // Subclasses push pre-encoded write tasks here; the writer thread drains it.
     BlockingQueue<std::optional<WriteTask>> _write_queue;
-
-    // NudeNet queue
-    std::shared_ptr<BlockingQueue<OptionalNudeNetRequest>> _nudenet_queue;
-    // Human Detection queue
-    std::shared_ptr<BlockingQueue<OptionalHDRequest>>      _hd_queue;
-    // Eye Detection queue
-    std::shared_ptr<BlockingQueue<OptionalEDRequest>>      _ed_queue;
-
-    // Both overridden by ImagePipeline.
-    void nudenet_worker() const;
-    void hd_worker() const;
-    void ed_worker() const;
 
 private:
     void cpuWorker();
     void write_worker();
 
+    CoreConfig _config;
     int _max_workers;
     std::atomic<bool> _running{false};
 
-    std::unique_ptr<GenericNudeNet> _nudenet = nullptr;
-    std::unique_ptr<ImageDetector>  _runner = nullptr;
+    std::unique_ptr<InferenceWorker> _nudenet_worker;
+    std::unique_ptr<InferenceWorker> _hd_worker;
+    std::unique_ptr<InferenceWorker> _ed_worker;
+    std::unique_ptr<ImageDetector>   _runner;
 
     static constexpr int WRITE_WORKERS = 3;
 
@@ -77,7 +68,4 @@ private:
 
     std::vector<std::thread> _cpu_workers;
     std::vector<std::thread> _write_workers;
-    std::thread _nudenet_thread;
-    std::thread _hd_thread;
-    std::thread _ed_thread;
 };

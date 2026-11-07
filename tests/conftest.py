@@ -110,26 +110,23 @@ def workdir(tmp_path_factory: pytest.TempPathFactory, models_dir: Path) -> Path:
 
 
 @pytest.fixture(scope="session")
-def app_config(cc, workdir: Path, models_dir: Path):
-    """
-    v1 uses a process-wide AppConfig singleton that can only be initialised
-    once, so the whole session shares one CPU-only configuration.
-    """
+def core_config(cc, workdir: Path, models_dir: Path):
+    """CPU-only model configuration shared by all pipelines in the session."""
     flags = cc.CoreConfig()
     flags.nudenet_path = str(models_dir / "640m.onnx")
     flags.hd_model = str(models_dir / "yolo" / "yolo26n-seg.onnx")
+    flags.ed_model = str(models_dir / "pfld.onnx")
     flags.nn_gpu_enabled = False
     flags.hd_gpu_enabled = False
     flags.ed_gpu_enabled = False
-    cc.AppConfig.instance().initialize(flags)
     return flags
 
 
 @pytest.fixture(scope="session")
-def pipelines(cc, app_config):
+def pipelines(cc, core_config):
     """One sequential ('s') and one parallel ('p') pipeline for the whole session."""
-    seq = cc.ImagePipeline(max_workers=2, mode="s")
-    par = cc.ImagePipeline(max_workers=2, mode="p")
+    seq = cc.ImagePipeline(core_config, max_workers=2, mode="s")
+    par = cc.ImagePipeline(core_config, max_workers=2, mode="p")
     seq.start()
     par.start()
     yield {"s": seq, "p": par}

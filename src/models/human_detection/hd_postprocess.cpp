@@ -4,7 +4,6 @@
 #include <cmath>
 #include <opencv2/imgproc.hpp>
 
-#include "../../config/general_config.h"
 #include "../../geometry/polygon.h"
 
 // ---------------------------------------------------------------------------
@@ -26,7 +25,8 @@ float sigmoid(float x) {
 std::vector<Body> postprocessHD(
     const DetectorOutput&       raw,
     const cv::Size&             origSize,
-    const std::vector<int64_t>& inputShape)
+    const std::vector<int64_t>& inputShape,
+    const float                 minConf)
 {
     // -------------------------------- Validate tensors --------------------------------
     // YOLO26-seg produces exactly 2 output tensors.
@@ -66,7 +66,6 @@ std::vector<Body> postprocessHD(
     std::vector<Body> result;
     result.reserve(maxDet);
 
-    const auto minConf = AppConfig::instance().flags().hd_min_confidence;
     for (int d = 0; d < maxDet; ++d) {
         const float* row = data0 + d * rowStride;
 

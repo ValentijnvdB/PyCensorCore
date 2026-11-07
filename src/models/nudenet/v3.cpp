@@ -1,15 +1,11 @@
 #include "v3.h"
 
-#include <onnxruntime_cxx_api.h>
 #include <iostream>
 #include <opencv2/dnn.hpp>
 
-#include "../../config/general_config.h"
 #include "../yolo.h"
 #include "labels.h"
 
-
-static Ort::Env gEnv(ORT_LOGGING_LEVEL_WARNING, "detector_v3");
 
 // ---------------------------------------------------------------------------
 // prepareImage — NCHW layout, [0,1] normalized, RGB channel order
@@ -22,7 +18,7 @@ static Ort::Env gEnv(ORT_LOGGING_LEVEL_WARNING, "detector_v3");
 // are automatically picked up here.
 // ---------------------------------------------------------------------------
 
-void NudeNetV3::prepareImage(
+void nudenet_v3::prepareImage(
     const cv::Mat&        image,
     const int             targetSize,
     std::vector<float>&   outData,
@@ -54,102 +50,17 @@ void NudeNetV3::prepareImage(
 }
 
 // ---------------------------------------------------------------------------
-// runInference
-// ---------------------------------------------------------------------------
-
-DetectorOutput NudeNetV3::runInference(
-    std::vector<float>&         inputData,
-    const std::vector<int64_t>& inputShape)
-{
-        // --------------------------- Session (created once via static) ---------------------------
-    static Ort::Session session = []() {
-        Ort::SessionOptions opts;
-        opts.SetIntraOpNumThreads(1);
-        opts.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
-
-        // Try CUDA first, fall back to CPU automatically
-        OrtCUDAProviderOptions cudaOpts{};
-        cudaOpts.device_id = AppConfig::instance().flags().nn_cuda_device_id;
-        if (AppConfig::instance().flags().nudenet_gpu_enabled) {
-            try {
-                opts.AppendExecutionProvider_CUDA(cudaOpts);
-                std::cout << "[NudeNetV3] Using CUDA" << std::endl;
-            } catch (const Ort::Exception&) {
-                std::cout << "[NudeNetV3] CUDA unavailable, falling back to CPU." << std::endl;
-            }
-        } else {
-            std::cout << "[NudeNetV3] Using CPU." << std::endl;
-        }
-
-        return Ort::Session(gEnv, AppConfig::instance().flags().nudenet_path.c_str(), opts);
-    }();
-
-    // --------------------------- Inspect model I/O ---------------------------
-    Ort::AllocatorWithDefaultOptions allocator;
-
-    // Input
-    auto inputNamePtr  = session.GetInputNameAllocated(0, allocator);
-    const char* inputName = inputNamePtr.get();
-
-    // --------------------------- Build input tensor ---------------------------
-    auto memInfo = Ort::MemoryInfo::CreateCpu(
-        OrtAllocatorType::OrtArenaAllocator, OrtMemTypeDefault);
-
-    const Ort::Value inputTensor = Ort::Value::CreateTensor<float>(
-        memInfo,
-        inputData.data(), inputData.size(),
-        inputShape.data(), inputShape.size());
-
-    // -------------------------------- Collect output node names ---------------------------
-    const size_t numOutputs = session.GetOutputCount();
-    std::vector<std::string> outputNameStrs;
-    std::vector<const char*> outputNames;
-    outputNameStrs.reserve(numOutputs);
-    outputNames.reserve(numOutputs);
-
-    for (size_t i = 0; i < numOutputs; ++i) {
-        auto ptr = session.GetOutputNameAllocated(i, allocator);
-        outputNameStrs.emplace_back(ptr.get());
-        outputNames.push_back(outputNameStrs.back().c_str());
-    }
-
-    // --------------------------- Run inference ---------------------------
-    auto outputTensors = session.Run(
-        Ort::RunOptions{nullptr},
-        &inputName,   &inputTensor, (size_t)1,
-        outputNames.data(), numOutputs);
-
-    // --------------------------- Pack results ---------------------------
-    DetectorOutput result;
-    result.tensors.resize(numOutputs);
-    result.shapes.resize(numOutputs);
-
-    for (size_t i = 0; i < numOutputs; ++i) {
-        auto info  = outputTensors[i].GetTensorTypeAndShapeInfo();
-        auto shape = info.GetShape();
-        size_t count = info.GetElementCount();
-
-        const float* data = outputTensors[i].GetTensorData<float>();
-        result.tensors[i].assign(data, data + count);
-        result.shapes[i] = shape;
-    }
-
-    return result;
-}
-
-// ---------------------------------------------------------------------------
 // postprocess
 //
 // modelShape is forwarded to postprocessV3 so it can rescale box coordinates
 // from the model's input resolution back to original-image space.
 // ---------------------------------------------------------------------------
 
-std::vector<Detection> NudeNetV3::postprocess(
+std::vector<Detection> nudenet_v3::postprocess(
     const DetectorOutput&       output,
     const cv::Size&             originalSize,
     const std::vector<int64_t>& modelShape,
-    double                      timestamp,
-    const CensorConfig&         config)
+    const float                 minConf)
 {
         if (output.tensors.empty()) return {};
 
@@ -166,7 +77,6 @@ std::vector<Detection> NudeNetV3::postprocess(
     std::vector<int> classIds;
     std::vector<float> confidences;
     std::vector<cv::Rect> boxes;
-    const auto minConf = AppConfig::instance().flags().nudenet_min_confidence;
 
     for (int i = 0; i < numAnchors; ++i) {
         float maxScore = 0;
@@ -201,9 +111,6 @@ std::vector<Detection> NudeNetV3::postprocess(
     constexpr float nmsThreshold = 0.75f; // Adjust this: lower = stricter (fewer boxes)
     std::vector<int> indices;
     cv::dnn::NMSBoxes(boxes, confidences, 0, nmsThreshold, indices);
-
-    // Features to censor shortcut
-    auto featuresToCensor = config.features_to_censor;
 
     std::vector<Detection> results;
     for (const int idx : indices) {

@@ -189,17 +189,20 @@ add_library(lib_censor_core SHARED
         src/geometry/polygon.h
         src/geometry/polygon.cpp
 
+        # inference
+        src/inference/onnx_session.h
+        src/inference/onnx_session.cpp
+        src/inference/inference_worker.h
+        src/inference/inference_worker.cpp
+
         # models
         src/models/yolo.cpp
         src/models/yolo.h
 
-        src/models/nudenet/generic.h
         src/models/nudenet/labels.h
         src/models/nudenet/v3.cpp
         src/models/nudenet/v3.h
 
-        src/models/human_detection/hd_detector.h
-        src/models/human_detection/hd_detector.cpp
         src/models/human_detection/hd_postprocess.cpp
         src/models/human_detection/hd_postprocess.h
 

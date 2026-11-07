@@ -1,6 +1,5 @@
 #include "cache_utils.h"
 
-#include "config/general_config.h"
 
 constexpr uint32_t IMG_CACHE_MAGIC    = 0x56494D47u;
 constexpr uint32_t IMG_CACHE_VERSION  = 2u;
@@ -166,8 +165,7 @@ struct ConfidenceThresholds {
     float hd_min_confidence;
 };
 
-static void writeConfidenceThresholds(std::FILE *f) {
-    const auto &flags = AppConfig::instance().flags();
+static void writeConfidenceThresholds(std::FILE *f, const CoreConfig &flags) {
     writeRaw(f, flags.nudenet_min_confidence);
     writeRaw(f, flags.hd_min_confidence);
 }
@@ -180,8 +178,7 @@ static bool readConfidenceThresholds(std::FILE *f, ConfidenceThresholds &out) {
 }
 
 static bool readImageDetectionOutput(std::FILE *f, ImageDetectionOutput &pr,
-                                     const ConfidenceThresholds &cached) {
-    const auto &current = AppConfig::instance().flags();
+                                     const ConfidenceThresholds &cached, const CoreConfig &current) {
     const bool discardNudenet = cached.nudenet_min_confidence > current.nudenet_min_confidence;
     const bool discardHd      = cached.hd_min_confidence      > current.hd_min_confidence;
 
@@ -199,7 +196,7 @@ static void writeImageDetectionOutput(std::FILE *f, const ImageDetectionOutput &
 
 // ── Image cache ───────────────────────────────────────────────────────────────
 
-ImageDetectionOutput readImageCache(const std::optional<std::string> &path) {
+ImageDetectionOutput readImageCache(const std::optional<std::string> &path, const CoreConfig &config) {
     if (!path.has_value()) return {};
 
     FileGuard fg(path->c_str(), "rb");
@@ -213,11 +210,11 @@ ImageDetectionOutput readImageCache(const std::optional<std::string> &path) {
     if (!readConfidenceThresholds(fg.f, cached)) return {};
 
     ImageDetectionOutput output;
-    if (!readImageDetectionOutput(fg.f, output, cached)) return {};
+    if (!readImageDetectionOutput(fg.f, output, cached, config)) return {};
     return output;
 }
 
-void writeImageCache(const std::optional<std::string> &path, const ImageDetectionOutput &data) {
+void writeImageCache(const std::optional<std::string> &path, const ImageDetectionOutput &data, const CoreConfig &config) {
     if (!path.has_value()) return;
 
     FileGuard fg(path->c_str(), "wb");
@@ -225,13 +222,13 @@ void writeImageCache(const std::optional<std::string> &path, const ImageDetectio
 
     writeRaw(fg.f, IMG_CACHE_MAGIC);
     writeRaw(fg.f, IMG_CACHE_VERSION);
-    writeConfidenceThresholds(fg.f);
+    writeConfidenceThresholds(fg.f, config);
     writeImageDetectionOutput(fg.f, data);
 }
 
 // ── Video cache ───────────────────────────────────────────────────────────────
 
-VideoDetectionOutput readVideoCache(const std::filesystem::path &path) {
+VideoDetectionOutput readVideoCache(const std::filesystem::path &path, const CoreConfig &config) {
     if (!std::filesystem::exists(path)) return {};
 
     FileGuard fg(path.string().c_str(), "rb");
@@ -252,14 +249,14 @@ VideoDetectionOutput readVideoCache(const std::filesystem::path &path) {
         if (!readRaw(fg.f, frame_num)) return {};
 
         ImageDetectionOutput pr;
-        if (!readImageDetectionOutput(fg.f, pr, cached)) return {};
+        if (!readImageDetectionOutput(fg.f, pr, cached, config)) return {};
         result[frame_num] = std::move(pr);
     }
 
     return result;
 }
 
-void writeVideoCache(const std::filesystem::path &path, const VideoDetectionOutput &data) {
+void writeVideoCache(const std::filesystem::path &path, const VideoDetectionOutput &data, const CoreConfig &config) {
     std::filesystem::create_directories(path.parent_path());
 
     FileGuard fg(path.string().c_str(), "wb");
@@ -267,7 +264,7 @@ void writeVideoCache(const std::filesystem::path &path, const VideoDetectionOutp
 
     writeRaw(fg.f, VID_CACHE_MAGIC);
     writeRaw(fg.f, VID_CACHE_VERSION);
-    writeConfidenceThresholds(fg.f);
+    writeConfidenceThresholds(fg.f, config);
     writeRaw(fg.f, static_cast<uint32_t>(data.size()));
 
     for (const auto &[frame_num, pr] : data) {

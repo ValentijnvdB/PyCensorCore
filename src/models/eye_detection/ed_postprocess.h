@@ -14,7 +14,7 @@
  *  - 1 eye:  returns the raw bounding box of the detected cluster.
  *  - 0 eyes: returns an Eyes object with an empty eyeShape vector.
  *
- * @param raw        Raw output from runDetectorED() — expects tensors[0]
+ * @param raw        Raw PFLD output — expects tensors[0]
  *                   to be of shape [1, 136] (68 normalized xy pairs).
  * @param faceRect   The face crop's position in the original image, used
  *                   to remap normalized landmark coords to image space.

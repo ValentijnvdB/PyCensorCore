@@ -3,14 +3,10 @@
 
 #include "detection.h"
 
+/** Runs features first, and body segmentation only when the features need it. */
 class SequentialAnalyzer : public ImageDetector {
 public:
-    explicit SequentialAnalyzer(
-        GenericNudeNet*                           nudenet,
-        BlockingQueue<OptionalNudeNetRequest>*    nudenetQueue,
-        BlockingQueue<OptionalHDRequest>*         hdQueue,
-        BlockingQueue<OptionalEDRequest>*         edQueue
-    ) : ImageDetector(nudenet, nudenetQueue, hdQueue, edQueue) {}
+    using ImageDetector::ImageDetector;
 
     bool analyze(std::shared_ptr<Job>& job, ImageDetectionOutput& detection) override;
 };

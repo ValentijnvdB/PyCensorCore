@@ -15,13 +15,14 @@
  * All detections present in raw are processed; confidence filtering is the
  * caller's responsibility.
  *
- * @param raw         Raw output from runDetectorHD() (output0 + output1).
+ * @param raw         Raw model output (output0 + output1).
  * @param origSize    Original image size (before any letterbox/resize).
  * @param inputShape  Model input shape used for this image, e.g. {1,3,640,640}.
  */
 std::vector<Body> postprocessHD(
     const DetectorOutput&       raw,
     const cv::Size&             origSize,
-    const std::vector<int64_t>& inputShape);
+    const std::vector<int64_t>& inputShape,
+    float                       minConfidence);
 
 #endif //CENSORCORE_HD_POSTPROCESS_H

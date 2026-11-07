@@ -7,15 +7,10 @@
 
 #include "pipeline_utils.h"
 
-#include "../models/nudenet/v3.h"
-#include "../models/human_detection/hd_detector.h"
-#include "../models/eye_detection/eye_detection.h"
 
 #include "../draw/draw.h"
 #include "../censor.h"
 #include "../cache_utils.h"
-
-#include "../config/general_config.h"
 
 #include "../box/box.h"
 
@@ -56,25 +51,29 @@ std::string hashImage(const cv::Mat& image) {
 // Lifecycle
 // ---------------------------------------------------------------------------
 
-ImagePipeline::ImagePipeline(const int max_workers, const char mode)
-    : _nudenet_queue(std::make_shared<BlockingQueue<OptionalNudeNetRequest>>()),
-      _hd_queue(std::make_shared<BlockingQueue<OptionalHDRequest>>()),
-      _ed_queue(std::make_shared<BlockingQueue<OptionalEDRequest>>()),
+ImagePipeline::ImagePipeline(CoreConfig config, const int max_workers, const char mode)
+    : _config(std::move(config)),
       _max_workers(max_workers)
 {
-    _nudenet = std::make_unique<NudeNetV3>();
+    _nudenet_worker = std::make_unique<InferenceWorker>(std::make_unique<OnnxSession>(
+        _config.nudenet_path, Device{_config.nudenet_gpu_enabled, _config.nn_cuda_device_id}, "NudeNet"));
+    _hd_worker = std::make_unique<InferenceWorker>(std::make_unique<OnnxSession>(
+        _config.hd_model, Device{_config.hd_gpu_enabled, _config.hd_cuda_device_id}, "HumanDetection"));
+    _ed_worker = std::make_unique<InferenceWorker>(std::make_unique<OnnxSession>(
+        _config.ed_model, Device{_config.ed_gpu_enabled, _config.ed_cuda_device_id}, "EyeDetection"));
+
+    const DetectionWorkers workers{_nudenet_worker.get(), _hd_worker.get(), _ed_worker.get()};
 
     if (!(mode == 's' or mode == 'p')) {
         std::cerr << "WARNING: mode should be s or p. Was" << mode << ". Falling back to 's'." << std::endl;
     }
 
     if (mode == 'p') {
-        _runner = std::make_unique<ParallelAnalyzer>(_nudenet.get(), _nudenet_queue.get(), _hd_queue.get(), _ed_queue.get());
+        _runner = std::make_unique<ParallelAnalyzer>(_config, workers);
     } else {
-        _runner = std::make_unique<SequentialAnalyzer>(_nudenet.get(), _nudenet_queue.get(), _hd_queue.get(), _ed_queue.get());
+        _runner = std::make_unique<SequentialAnalyzer>(_config, workers);
     }
 }
-
 
 
 ImagePipeline::~ImagePipeline() {
@@ -91,9 +90,9 @@ void ImagePipeline::start() {
     for (int i = 0; i < _max_workers; ++i)
         _cpu_workers.emplace_back(&ImagePipeline::cpuWorker, this);
 
-    _nudenet_thread = std::thread(&ImagePipeline::nudenet_worker, this);
-    _hd_thread      = std::thread(&ImagePipeline::hd_worker,      this);
-    _ed_thread      = std::thread(&ImagePipeline::ed_worker, this);
+    _nudenet_worker->start();
+    _hd_worker->start();
+    _ed_worker->start();
 
     for (int i = 0; i < WRITE_WORKERS; ++i)
         _write_workers.emplace_back(&ImagePipeline::write_worker, this);
@@ -110,17 +109,9 @@ void ImagePipeline::stop() {
         if (t.joinable()) t.join();
     _cpu_workers.clear();
 
-    // Sentinel for nudenet worker.
-    _nudenet_queue->push(std::nullopt);
-    if (_nudenet_thread.joinable()) _nudenet_thread.join();
-
-    // Sentinel for hd worker.
-    _hd_queue->push(std::nullopt);
-    if (_hd_thread.joinable()) _hd_thread.join();
-
-    // Sentinel for ed worker.
-    _ed_queue->push(std::nullopt);
-    if (_ed_thread.joinable()) _ed_thread.join();
+    _nudenet_worker->stop();
+    _hd_worker->stop();
+    _ed_worker->stop();
 
     // Sentinel for each writer thread.
     for (int i = 0; i < WRITE_WORKERS; ++i)
@@ -185,100 +176,6 @@ void ImagePipeline::cpuWorker() {
 }
 
 // ---------------------------------------------------------------------------
-// nudenet_worker — drains _nudenet_queue, runs NudeNet
-// ---------------------------------------------------------------------------
-
-void ImagePipeline::nudenet_worker() const {
-    while (true) {
-        auto item = _nudenet_queue->pop(std::chrono::milliseconds(QUEUE_TIMEOUT));
-        if (!item.has_value())
-            continue;  // timeout
-
-        if (!item->has_value())
-            break;  // sentinel
-
-        const auto& data  = item->value();
-        std::optional<DetectorOutput> modelOutput;
-        std::optional<std::string>    error;
-
-        try {
-            modelOutput = _nudenet->runInference(data->preppedImage, data->modelShape);
-        } catch (const std::exception& e) {
-            error = e.what();
-        }
-
-        data->reply.set_value(NudeNetResult {
-            .featuresRawOutput  = std::move(modelOutput),
-            .error              = error
-        });
-    }
-}
-
-// ---------------------------------------------------------------------------
-// hd_worker — drains _hd_gpu_queue, runs the body-seg model.
-// ---------------------------------------------------------------------------
-
-void ImagePipeline::hd_worker() const {
-    while (true) {
-        auto item = _hd_queue->pop(std::chrono::milliseconds(QUEUE_TIMEOUT));
-        if (!item.has_value())
-            continue;  // timeout
-
-        if (!item->has_value())
-            break;  // sentinel
-
-        const auto& data = item->value();
-        std::optional<DetectorOutput>  rawOutput;
-        std::optional<std::string>  error;
-
-        try {
-            rawOutput = runDetectorHD(data->preppedImage, data->modelShape);
-        } catch (const std::exception& e) {
-            error = e.what();
-        }
-
-        data->reply.set_value(HDResult {
-            .hdRawOutput    = std::move(rawOutput),
-            .error          = error
-        });
-    }
-}
-
-// ---------------------------------------------------------------------------
-// ed_worker — drains _ed_gpu_queue, runs the Eye Detection model.
-// ---------------------------------------------------------------------------
-
-void ImagePipeline::ed_worker() const {
-    while (true) {
-        auto item = _ed_queue->pop(std::chrono::milliseconds(QUEUE_TIMEOUT));
-        if (!item.has_value())
-            continue;  // timeout
-
-        if (!item->has_value())
-            break;  // sentinel
-
-        const auto& data = item->value();
-        std::vector<DetectorOutput> perFaceOutputs;
-        std::optional<std::string>  error;
-
-        try {
-            perFaceOutputs.reserve(data->faceCrops.size());
-            for (auto& crop : data->faceCrops) {
-                perFaceOutputs.push_back(
-                    runDetectorED(crop.inputData, crop.inputShape));
-            }
-        } catch (const std::exception& e) {
-            error = e.what();
-        }
-
-        data->reply.set_value(EDResult{
-            .perFaceRawOutputs = std::move(perFaceOutputs),
-            .error             = error,
-        });
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Writer thread pool
 // ---------------------------------------------------------------------------
 
@@ -297,7 +194,7 @@ void ImagePipeline::write_worker() {
                 std::cerr << "[writer] cv::imwrite failed: " << output_path << "\n";
         } else if (std::holds_alternative<ImageDetectionOutput>(data)) {
             auto d = std::get<ImageDetectionOutput>(data);
-            writeImageCache(output_path, d);
+            writeImageCache(output_path, d, _config);
         } else {
             std::cerr << "[writer] unknown type when writing to " << output_path << "\n";
         }
@@ -344,7 +241,7 @@ void ImagePipeline::processOne(std::shared_ptr<Job>& job)
 
     ImageDetectionOutput detection;
     if (!job->overrideCache) {
-        detection = readImageCache(cache_file);
+        detection = readImageCache(cache_file, _config);
     }
 
     if (job->cancelled.load()) return;

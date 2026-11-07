@@ -3,15 +3,12 @@
 
 #include "detection.h"
 
+/** Submits features and bodies at the same time, then waits for both. */
 class ParallelAnalyzer : public ImageDetector {
 public:
-    explicit ParallelAnalyzer(
-        GenericNudeNet * nudenet,
-        BlockingQueue<OptionalNudeNetRequest> * nudenetQueue,
-        BlockingQueue<OptionalHDRequest> * hdQueue,
-        BlockingQueue<OptionalEDRequest> * edQueue
-        ): ImageDetector(nudenet, nudenetQueue, hdQueue, edQueue) {}
+    using ImageDetector::ImageDetector;
 
-    bool analyze(std::shared_ptr<Job> &job, ImageDetectionOutput &detection) override;
+    bool analyze(std::shared_ptr<Job>& job, ImageDetectionOutput& detection) override;
 };
+
 #endif //CENSORCORE_PARALLEL_H

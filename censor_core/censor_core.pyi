@@ -36,46 +36,24 @@ class ProcessedResultDict:
 
 class CoreConfig:
     """
-    Runtime configuration for the inference pipeline (GPU devices, model
-    paths, confidence thresholds, etc.).  Passed to
-    :meth:`AppConfig.initialize`.
+    Model paths, devices and confidence thresholds for one pipeline.
+    Passed to :class:`ImagePipeline` / :class:`VideoPipeline`.
     """
 
     nn_gpu_enabled: bool
     nn_cuda_device_id: int
     hd_gpu_enabled: bool
     hd_cuda_device_id: int
+    ed_gpu_enabled: bool
+    ed_cuda_device_id: int
     debug: bool
-    body_detection_model: str
+    nudenet_path: str
+    hd_model: str
+    ed_model: str
     nudenet_min_confidence: float
-    body_detection_min_confidence: float
+    hd_min_confidence: float
 
     def __init__(self) -> None: ...
-
-# ── AppConfig ─────────────────────────────────────────────────────────────────
-
-class AppFlags:
-    """Opaque flags object returned by :meth:`AppConfig.flags`."""
-    ...
-
-class AppConfig:
-    """
-    Frozen singleton holding global application configuration.
-    Call :meth:`initialize` once at startup before creating any pipeline.
-    """
-
-    @staticmethod
-    def instance() -> AppConfig:
-        """Return the process-wide singleton instance."""
-        ...
-
-    def initialize(self, config: CoreConfig) -> None:
-        """Freeze the configuration.  Must be called exactly once."""
-        ...
-
-    def flags(self) -> AppFlags:
-        """Return the associated :class:`AppFlags` object."""
-        ...
 
 # ── CensorConfig (opaque) ──────────────────────────────────────────────────────
 
@@ -237,6 +215,9 @@ class ImagePipeline:
 
     Parameters
     ----------
+    config:
+        Model paths, devices and thresholds. All models are loaded in the
+        constructor; a missing model raises ``RuntimeError``.
     max_workers:
         Number of CPU worker threads in the thread pool (default: 4).
     mode:
@@ -244,13 +225,13 @@ class ImagePipeline:
 
     Typical usage::
 
-        with ImagePipeline(max_workers=4) as pipeline:
+        with ImagePipeline(config, max_workers=4) as pipeline:
             handle = pipeline.submit(job)
             finished_job = handle.wait()
 
     Or manually::
 
-        pipeline = ImagePipeline(max_workers=4)
+        pipeline = ImagePipeline(config, max_workers=4)
         pipeline.start()
         try:
             handle = pipeline.submit(job)
@@ -261,9 +242,15 @@ class ImagePipeline:
 
     def __init__(
         self,
+        config: CoreConfig,
         max_workers: int = 4,
         mode: str = "s",
     ) -> None: ...
+
+    @property
+    def config(self) -> CoreConfig:
+        """The model configuration this pipeline was created with."""
+        ...
 
     def start(self) -> None:
         """Start the worker threads.  Must be called before :meth:`submit`."""
@@ -448,7 +435,7 @@ class VideoPipeline:
     **Owned pipeline** — ``VideoPipeline`` creates and manages its own
     ``ImagePipeline`` internally::
 
-        with VideoPipeline(max_workers=4) as vp:
+        with VideoPipeline(config, max_workers=4) as vp:
             job = vp.submit(VideoJob("input.mp4", "output.mp4", config=cfg))
             if job.success:
                 print("Written to", job.result)
@@ -456,18 +443,22 @@ class VideoPipeline:
     **Borrowed pipeline** — wrap an existing, already-started
     ``ImagePipeline`` (useful when image and video censoring share one pool)::
 
-        with ImagePipeline(max_workers=4) as ip:
+        with ImagePipeline(config, max_workers=4) as ip:
             vp = VideoPipeline(ip)
             job = vp.submit(VideoJob("input.mp4", "output.mp4"))
     """
 
     # ── owned-pipeline constructor ────────────────────────────────────────────
-    def __init__(self, max_workers: int = 4) -> None:
+    def __init__(self, config: CoreConfig, max_workers: int = 4, max_concurrent_jobs: int = 128) -> None:
         """
         Create a ``VideoPipeline`` that owns its own ``ImagePipeline``.
 
         Parameters
         ----------
+        config:
+            Model configuration forwarded to the internal ``ImagePipeline``.
+        max_concurrent_jobs:
+            Maximum number of frames in flight at once (default: 128).
         max_workers:
             Number of CPU worker threads forwarded to the internal
             ``ImagePipeline`` (default: 4).
@@ -476,7 +467,7 @@ class VideoPipeline:
 
     # ── borrowed-pipeline constructor ─────────────────────────────────────────
     # overload resolved by pybind11 at runtime based on argument type
-    def __init__(self, pipeline: ImagePipeline) -> None:  # type: ignore[misc]
+    def __init__(self, pipeline: ImagePipeline, max_concurrent_jobs: int = 128) -> None:  # type: ignore[misc]
         """
         Wrap an already-started :class:`ImagePipeline`.
 

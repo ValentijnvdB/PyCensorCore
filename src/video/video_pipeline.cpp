@@ -18,7 +18,6 @@
 
 #include "../pipeline/pipeline_utils.h"
 
-#include "../config/general_config.h"
 
 // --------------------------------------------------------------------------
 //  Binary serialization helpers
@@ -107,9 +106,9 @@ std::vector<unsigned int> censorFrames(const double censor_fps, const double vid
 //  VideoPipeline — construction / destruction
 // ------------------------------------------------------------------------
 
-VideoPipeline::VideoPipeline(int max_workers, const int max_concurrent_jobs)
+VideoPipeline::VideoPipeline(CoreConfig config, const int max_workers, const int max_concurrent_jobs)
     : _max_concurrent_jobs(max_concurrent_jobs)
-    , _owned_pipeline(std::make_unique<ImagePipeline>(max_workers))
+    , _owned_pipeline(std::make_unique<ImagePipeline>(std::move(config), max_workers))
     , _pipeline(_owned_pipeline.get())
 {
     _owned_pipeline->start();
@@ -169,14 +168,14 @@ VideoJob VideoPipeline::submit(VideoJob job) const {
 
     if (job.use_cache && job.cache_base_dir.has_value()) {
         cache_path     = videoCachePath(job.video_path, job.size, *job.cache_base_dir);
-        existing_cache = job.override_cache ? VideoDetectionOutput{} : readVideoCache(cache_path);
+        existing_cache = job.override_cache ? VideoDetectionOutput{} : readVideoCache(cache_path, _pipeline->config());
     }
 
     // ------------------------------------ Detection pass ------------------------------------
     VideoDetectionOutput frame_cache = runDetection(job, cap, video_fps, num_frames, existing_cache);
 
     if (job.use_cache && job.cache_base_dir.has_value())
-        writeVideoCache(cache_path, frame_cache);
+        writeVideoCache(cache_path, frame_cache, _pipeline->config());
 
     if (job.early_exit) {
         job.success = true;

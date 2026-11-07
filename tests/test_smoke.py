@@ -16,3 +16,14 @@ def test_job_defaults(cc) -> None:
     assert job.cancelled is False
     job.cancel()
     assert job.cancelled is True
+
+
+def test_bad_model_path_fails_fast(cc, tmp_path) -> None:
+    config = cc.CoreConfig()
+    config.nudenet_path = str(tmp_path / "does_not_exist.onnx")
+    try:
+        cc.ImagePipeline(config)
+    except RuntimeError as e:
+        assert "does_not_exist.onnx" in str(e)
+    else:
+        raise AssertionError("ImagePipeline accepted a missing model")

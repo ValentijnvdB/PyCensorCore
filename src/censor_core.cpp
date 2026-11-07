@@ -142,14 +142,9 @@ PYBIND11_MODULE(censor_core, m) {
         .def_readwrite("debug",                             &CoreConfig::debug)
         .def_readwrite("nudenet_path",                      &CoreConfig::nudenet_path)
         .def_readwrite("hd_model",                          &CoreConfig::hd_model)
+        .def_readwrite("ed_model",                          &CoreConfig::ed_model)
         .def_readwrite("nudenet_min_confidence",            &CoreConfig::nudenet_min_confidence)
         .def_readwrite("hd_min_confidence",                 &CoreConfig::hd_min_confidence);
-
-
-    py::class_<AppConfig>(m, "AppConfig")
-        .def_static("instance",    &AppConfig::instance, py::return_value_policy::reference)
-        .def("initialize",         &AppConfig::initialize)
-        .def("flags",              &AppConfig::flags, py::return_value_policy::reference);
 
 
     // ------------------------------------ Job ------------------------------------
@@ -281,7 +276,9 @@ PYBIND11_MODULE(censor_core, m) {
 
     // ------------------------------------ ImagePipeline ------------------------------------
     py::class_<ImagePipeline>(m, "ImagePipeline")
-        .def(py::init<int, char>(), py::arg("max_workers") = 4, py::arg("mode") = 's')
+        .def(py::init<CoreConfig, int, char>(),
+            py::arg("config"), py::arg("max_workers") = 4, py::arg("mode") = 's')
+        .def_property_readonly("config", &ImagePipeline::config)
         .def("start", &ImagePipeline::start)
         .def("stop",  &ImagePipeline::stop)
         .def_property_readonly("is_running", &ImagePipeline::is_running)
@@ -421,8 +418,8 @@ PYBIND11_MODULE(censor_core, m) {
 
     // ------------------------------------ VideoPipeline ------------------------------------
     py::class_<VideoPipeline>(m, "VideoPipeline")
-        .def(py::init<int, int>(),
-            py::arg("max_workers") = 4, py::arg("max_concurrent_jobs") = 128)
+        .def(py::init<CoreConfig, int, int>(),
+            py::arg("config"), py::arg("max_workers") = 4, py::arg("max_concurrent_jobs") = 128)
         .def(py::init([](ImagePipeline* pipeline, int max_concurrent_jobs) {
                 // The caller retains ownership; VideoPipeline stores a raw pointer.
                 return std::make_unique<VideoPipeline>(pipeline, max_concurrent_jobs);

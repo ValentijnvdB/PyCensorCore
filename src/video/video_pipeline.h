@@ -9,15 +9,9 @@
 
 #include "video_job.h"
 #include "../pipeline/image_pipeline.h"
+#include "../cache_utils.h"
 #include "../detection/runner/detection.h"
 
-
-// -------------------------------- Cache types --------------------------------
-
-// Maps frame_number -> ProcessedOutput for all cached frames of a single video.
-using VideoDetectionOutput = std::map<unsigned int, ImageDetectionOutput>;
-
-// -------------------------------- Cache I/O --------------------------------
 
 /**
  * Derive the cache file path for a given video path and detection size.
@@ -27,18 +21,6 @@ std::filesystem::path videoCachePath(
     const std::filesystem::path &video_path,
     int size,
     const std::filesystem::path &cache_base_dir);
-
-/**
- * Read a VideoFrameCache from a binary file.
- * Returns an empty map if the file does not exist or is malformed.
- */
-VideoDetectionOutput readVideoCache(const std::filesystem::path &path);
-
-/**
- * Write a VideoFrameCache to a binary file.
- * Overwrites any existing file.
- */
-void writeVideoCache(const std::filesystem::path &path, const VideoDetectionOutput &data);
 
 // -------------------------------- Frame sampling --------------------------------
 
@@ -54,10 +36,11 @@ class VideoPipeline {
 public:
     /**
      * Create a VideoPipeline that owns its own ImagePipeline internally.
+     * @param config       model settings forwarded to the ImagePipeline.
      * @param max_workers  forwarded to ImagePipeline constructor.
      * @param max_concurrent_jobs maximum active jobs at the time
      */
-    explicit VideoPipeline(int max_workers, int max_concurrent_jobs);
+    explicit VideoPipeline(CoreConfig config, int max_workers, int max_concurrent_jobs);
 
     /**
      * Create a VideoPipeline that wraps an existing, already-started ImagePipeline.

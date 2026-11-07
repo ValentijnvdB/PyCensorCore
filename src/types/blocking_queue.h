@@ -18,6 +18,15 @@ public:
         _cv.notify_one();
     }
 
+    // Blocks until an item is available.
+    T pop() {
+        std::unique_lock lock(_mutex);
+        _cv.wait(lock, [this] { return !_deque.empty(); });
+        T item = std::move(_deque.front());
+        _deque.pop_front();
+        return item;
+    }
+
     // Blocks until an item is available or the timeout expires.
     // Returns std::nullopt on timeout.
     template <typename Rep, typename Period>

@@ -1,18 +1,17 @@
 #ifndef CENSORCORE_DETECTION_H
 #define CENSORCORE_DETECTION_H
 
+#include <future>
+#include <map>
+#include <memory>
+
 #include "../detection_types.h"
 
-#include "../../types//blocking_queue.h"
+#include "../../config/general_config.h"
+#include "../../inference/inference_worker.h"
 #include "../../types/job.h"
 
-using OptionalNudeNetRequest        = std::optional<std::shared_ptr<NudeNetRequest>>;
-using OptionalHDRequest             = std::optional<std::shared_ptr<HDRequest>>;
-using OptionalEDRequest             = std::optional<std::shared_ptr<EDRequest>>;
-
 constexpr int HD_INPUT_SIZE = 640;
-
-class GenericNudeNet;
 
 struct ImageDetectionOutput {
     std::optional<std::vector<Detection>> features;
@@ -20,27 +19,39 @@ struct ImageDetectionOutput {
     std::optional<std::vector<Eye>> eyes;
 };
 
-class ImageDetector {
-    public:
-        virtual ~ImageDetector() = default;
-        explicit ImageDetector(
-            GenericNudeNet * nudenet,
-            BlockingQueue<OptionalNudeNetRequest> * nudenetQueue,
-            BlockingQueue<OptionalHDRequest> * hdQueue,
-            BlockingQueue<OptionalEDRequest> * edQueue
-        ): _nudenet(nudenet), _nudenetQueue(nudenetQueue), _hdQueue(hdQueue), _edQueue(edQueue) {}
-
-        virtual bool analyze(std::shared_ptr<Job> &job, ImageDetectionOutput &detection) = 0;
-
-    protected:
-        void detectEyes(std::shared_ptr<Job>& job, ImageDetectionOutput &detection) const;
-
-        GenericNudeNet * _nudenet;
-        BlockingQueue<OptionalNudeNetRequest> * _nudenetQueue{};
-        BlockingQueue<OptionalHDRequest> * _hdQueue{};
-        BlockingQueue<OptionalEDRequest> * _edQueue{};
+/** The inference workers a detector submits to. Owned by the ImagePipeline. */
+struct DetectionWorkers {
+    InferenceWorker* nudenet = nullptr;
+    InferenceWorker* hd      = nullptr;
+    InferenceWorker* ed      = nullptr;
 };
 
+class ImageDetector {
+public:
+    ImageDetector(const CoreConfig& config, const DetectionWorkers& workers)
+        : _config(config), _workers(workers) {}
+    virtual ~ImageDetector() = default;
+
+    virtual bool analyze(std::shared_ptr<Job>& job, ImageDetectionOutput& detection) = 0;
+
+protected:
+    /** A model request in flight: the future plus the input shape needed to post-process it. */
+    struct Pending {
+        std::future<InferenceResult> future;
+        std::vector<int64_t>         shape;
+    };
+
+    Pending submitFeatures(const Job& job) const;
+    bool    collectFeatures(Job& job, ImageDetectionOutput& detection, Pending& pending) const;
+
+    Pending submitBodies(const Job& job) const;
+    bool    collectBodies(Job& job, ImageDetectionOutput& detection, Pending& pending) const;
+
+    void detectEyes(std::shared_ptr<Job>& job, ImageDetectionOutput& detection) const;
+
+    const CoreConfig& _config;
+    DetectionWorkers  _workers;
+};
 
 bool requiresBodySegmentation(const std::vector<Detection>& features, std::map<std::string, CensorBox>& featuresToCensor);
 
