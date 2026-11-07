@@ -25,6 +25,10 @@ struct OnnxSession::Impl {
 OnnxSession::OnnxSession(const std::string& modelPath, const Device& device, std::string name)
     : _impl(std::make_unique<Impl>()), _name(std::move(name))
 {
+    // Create the Env before touching execution providers: ORT can't load provider
+    // libraries (CUDA) without one, so the first session would silently fall back to CPU.
+    Ort::Env& ortEnv = env();
+
     Ort::SessionOptions opts;
     opts.SetIntraOpNumThreads(1);
     opts.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
@@ -35,15 +39,15 @@ OnnxSession::OnnxSession(const std::string& modelPath, const Device& device, std
         try {
             opts.AppendExecutionProvider_CUDA(cudaOpts);
             std::cout << "[" << _name << "] Using CUDA device " << device.cuda_device_id << std::endl;
-        } catch (const Ort::Exception&) {
-            std::cout << "[" << _name << "] CUDA unavailable, falling back to CPU." << std::endl;
+        } catch (const Ort::Exception& e) {
+            std::cout << "[" << _name << "] CUDA unavailable, falling back to CPU: " << e.what() << std::endl;
         }
     } else {
         std::cout << "[" << _name << "] Using CPU." << std::endl;
     }
 
     try {
-        _impl->session = Ort::Session(env(), modelPath.c_str(), opts);
+        _impl->session = Ort::Session(ortEnv, modelPath.c_str(), opts);
     } catch (const Ort::Exception& e) {
         throw std::runtime_error("[" + _name + "] failed to load model '" + modelPath + "': " + e.what());
     }
