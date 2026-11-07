@@ -3,6 +3,7 @@ CensorCore is a Python module (C++ with pybind11) to censor images and videos in
 
 > **Note:** the `v2` branch is a work in progress towards a model-agnostic 2.0 release.
 > The Python API on this branch is not stable yet.
+> Coming from 1.x? See [MIGRATION.md](MIGRATION.md).
 
 ## Building from source
 
