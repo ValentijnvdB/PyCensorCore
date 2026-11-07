@@ -1,7 +1,7 @@
 #include "parallel.h"
 
 #include "../../models/yolo.h"
-#include "../../models/nudenet/nudenet.h"
+#include "../../models/nudenet/generic.h"
 #include "../../models/human_detection/hd_postprocess.h"
 
 /**

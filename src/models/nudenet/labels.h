@@ -4,25 +4,6 @@
 #include <array>
 #include <string>
 
-static const std::array<std::string, 16> V2_LABELS = {
-    "ANUS_EXPOSED",
-    "ARMPITS_EXPOSED",
-   "BELLY_COVERED",
-    "BELLY_EXPOSED",
-    "BUTTOCKS_COVERED",
-    "BUTTOCKS_EXPOSED",
-    "FACE_FEMALE",
-    "FACE_MALE",
-    "FEET_COVERED",
-    "FEET_EXPOSED",
-    "FEMALE_BREAST_COVERED",
-    "FEMALE_BREAST_EXPOSED",
-   "FEMALE_GENITALIA_COVERED",
-    "FEMALE_GENITALIA_EXPOSED",
-    "MALE_BREAST_EXPOSED",
-    "MALE_GENITALIA_EXPOSED",
-};
-
 static const std::array<std::string, 18> V3_LABELS = {
     "FEMALE_GENITALIA_COVERED",
     "FACE_FEMALE",

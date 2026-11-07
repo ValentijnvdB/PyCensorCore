@@ -239,9 +239,6 @@ class ImagePipeline:
     ----------
     max_workers:
         Number of CPU worker threads in the thread pool (default: 4).
-    nn_version:
-        NudeNet model version to use — ``2`` for NudeNetV2 (RetinaNet/NHWC)
-        or ``3`` for NudeNetV3 (YOLOv8-based, default).
     mode:
         Pipeline mode character (default: ``'s'`` for standard).
 
@@ -265,7 +262,6 @@ class ImagePipeline:
     def __init__(
         self,
         max_workers: int = 4,
-        nn_version: int = 3,
         mode: str = "s",
     ) -> None: ...
 

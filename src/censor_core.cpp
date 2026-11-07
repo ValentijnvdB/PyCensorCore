@@ -281,7 +281,7 @@ PYBIND11_MODULE(censor_core, m) {
 
     // ------------------------------------ ImagePipeline ------------------------------------
     py::class_<ImagePipeline>(m, "ImagePipeline")
-        .def(py::init<int, int, char>(), py::arg("max_workers") = 4, py::arg("nn_version") = 3, py::arg("mode") = 's')
+        .def(py::init<int, char>(), py::arg("max_workers") = 4, py::arg("mode") = 's')
         .def("start", &ImagePipeline::start)
         .def("stop",  &ImagePipeline::stop)
         .def_property_readonly("is_running", &ImagePipeline::is_running)

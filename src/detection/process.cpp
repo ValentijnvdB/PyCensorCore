@@ -1,165 +1,14 @@
 #include "process.h"
 
 #include <random>
-#include <clipper2/clipper.h>
 #include <opencv2/imgproc.hpp>
+
+#include "../geometry/polygon.h"
 
 // ---------------------------- Forward declarations ----------------------------
 
 static std::string generateOverlay(const Overlay& overlayConfig, const CensorConfig& config);
 
-
-// ---------------------------- Polygon Intersection ----------------------------
-
-// Returns the area of a Clipper2 path
-static double pathArea(const Clipper2Lib::PathD& path)
-{
-    return std::abs(Clipper2Lib::Area(path));
-}
-
-// Converts a vector of cv::Point to a Clipper2 PathD.
-static Clipper2Lib::PathD toPathD(const std::vector<cv::Point>& pts)
-{
-    Clipper2Lib::PathD path;
-    path.reserve(pts.size());
-    for (const auto& p : pts)
-        path.emplace_back(static_cast<double>(p.x), static_cast<double>(p.y));
-    return path;
-}
-
-// Returns the area of a polygon
-static double polyArea(const std::vector<cv::Point> &poly)
-{
-    return std::abs(Clipper2Lib::Area(toPathD(poly)));
-}
-
-// Converts a Clipper2 PathD back to a vector of cv::Point.
-static std::vector<cv::Point> fromPathD(const Clipper2Lib::PathD& path)
-{
-    std::vector<cv::Point> out;
-    out.reserve(path.size());
-    for (const auto& p : path)
-        out.emplace_back(static_cast<int>(std::round(p.x)),
-                         static_cast<int>(std::round(p.y)));
-    return out;
-}
-
-// Intersects two concave (or convex) polygons without holes.
-// Returns the largest resulting polygon by area, or an empty vector
-// if there is no intersection.
-std::vector<cv::Point> intersectPolygons(
-    const std::vector<cv::Point>& p1,
-    const std::vector<cv::Point>& p2)
-{
-    if (p1.empty() || p2.empty())
-        return {};
-
-    Clipper2Lib::PathsD subject = { toPathD(p1) };
-    Clipper2Lib::PathsD clip    = { toPathD(p2) };
-
-    // Intersect — FillRule doesn't matter for simple polygons without holes.
-    Clipper2Lib::PathsD result = Clipper2Lib::Intersect(
-        subject, clip, Clipper2Lib::FillRule::NonZero);
-
-    if (result.empty())
-        return {};
-
-    // Pick the largest polygon by area.
-    const auto& largest = *std::max_element(result.begin(), result.end(),
-        [](const Clipper2Lib::PathD& a, const Clipper2Lib::PathD& b) {
-            return pathArea(a) < pathArea(b);
-        });
-
-    return fromPathD(largest);
-}
-
-// ---------------------------- expandShape ----------------------------
-
-std::vector<cv::Point> expandShape(
-    const std::vector<cv::Point> &points,
-    const float offsetX,
-    const float offsetY)
-{
-    const int n = static_cast<int>(points.size());
-    if (n == 0) return {};
-
-    // Load points into a Nx2 cv::Mat (float)
-    cv::Mat pts(n, 2, CV_32F);
-    for (int i = 0; i < n; ++i) {
-        pts.at<float>(i, 0) = static_cast<float>(points[i].x);
-        pts.at<float>(i, 1) = static_cast<float>(points[i].y);
-    }
-
-    // Centroid
-    cv::Mat centroid;
-    cv::reduce(pts, centroid, 0, cv::REDUCE_AVG); // 1x2
-
-    // Vectors from centroid to each point
-    cv::Mat vectors(n, 2, CV_32F);
-    for (int i = 0; i < n; ++i) {
-        vectors.at<float>(i, 0) = pts.at<float>(i, 0) - centroid.at<float>(0, 0);
-        vectors.at<float>(i, 1) = pts.at<float>(i, 1) - centroid.at<float>(0, 1);
-    }
-
-    // Normalize each row to unit length
-    cv::Mat unitVectors(n, 2, CV_32F);
-    for (int i = 0; i < n; ++i) {
-        float dx = vectors.at<float>(i, 0);
-        float dy = vectors.at<float>(i, 1);
-        float norm = std::sqrt(dx * dx + dy * dy);
-        if (norm < 1e-6f) {
-            unitVectors.at<float>(i, 0) = 0.0f;
-            unitVectors.at<float>(i, 1) = 0.0f;
-        } else {
-            unitVectors.at<float>(i, 0) = dx / norm;
-            unitVectors.at<float>(i, 1) = dy / norm;
-        }
-    }
-
-    // expanded = pts + unitVectors * offset
-    std::vector<cv::Point> result;
-    result.reserve(n);
-    for (int i = 0; i < n; ++i) {
-        const float x = pts.at<float>(i, 0) + unitVectors.at<float>(i, 0) * offsetX;
-        const float y = pts.at<float>(i, 1) + unitVectors.at<float>(i, 1) * offsetY;
-        result.emplace_back(static_cast<int>(std::round(x)), static_cast<int>(std::round(y)));
-    }
-
-    return result;
-}
-
-// ---------------------------- Center Point ----------------------------
-
-cv::Point boundingBoxCenter(const std::vector<cv::Point>& corners) {
-    cv::Rect bbox = cv::boundingRect(corners);
-    return { bbox.x + bbox.width / 2, bbox.y + bbox.height / 2 };
-}
-
-// ---------------------------- Polygon Smoothing ----------------------------
-
-std::vector<cv::Point> chaikin(const std::vector<cv::Point>& points, int iterations = 2) {
-    if (points.size() < 3) return points;
-
-    std::vector<cv::Point> result = points;
-
-    for (int i = 0; i < iterations; ++i) {
-        std::vector<cv::Point> next;
-        const int n = result.size();
-        next.reserve(n * 2);
-
-        for (int j = 0; j < n; ++j) {
-            const cv::Point& p0 = result[j];
-            const cv::Point& p1 = result[(j + 1) % n];
-
-            next.emplace_back( (3 * p0.x + p1.x) / 4, (3 * p0.y + p1.y) / 4 );
-            next.emplace_back( (p0.x + 3 * p1.x) / 4, (p0.y + 3 * p1.y) / 4 );
-        }
-
-        result = std::move(next);
-    }
-
-    return result;
-}
 
 // ---------------------------- processDetection ----------------------------
 
@@ -226,7 +75,7 @@ Box toBox(
     for (const auto &[bodyShape, _] : bodies) {
         auto inter = intersectPolygons(box.polygon, bodyShape);
         if (inter.empty()) continue;
-        if (const auto area = polyArea(inter); area > bestArea) {
+        if (const auto area = polygonArea(inter); area > bestArea) {
             best = inter;
             bestArea = area;
         }

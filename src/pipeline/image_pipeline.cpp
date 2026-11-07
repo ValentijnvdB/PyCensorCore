@@ -7,7 +7,6 @@
 
 #include "pipeline_utils.h"
 
-#include "../models/nudenet/v2.h"
 #include "../models/nudenet/v3.h"
 #include "../models/human_detection/hd_detector.h"
 #include "../models/eye_detection/eye_detection.h"
@@ -57,21 +56,13 @@ std::string hashImage(const cv::Mat& image) {
 // Lifecycle
 // ---------------------------------------------------------------------------
 
-ImagePipeline::ImagePipeline(const int max_workers, const int nnVersion, const char mode)
+ImagePipeline::ImagePipeline(const int max_workers, const char mode)
     : _nudenet_queue(std::make_shared<BlockingQueue<OptionalNudeNetRequest>>()),
       _hd_queue(std::make_shared<BlockingQueue<OptionalHDRequest>>()),
       _ed_queue(std::make_shared<BlockingQueue<OptionalEDRequest>>()),
       _max_workers(max_workers)
 {
-    if (!(nnVersion == 2 || nnVersion == 3)) {
-        std::cerr << "WARNING: NudeNet version must be 2 or 3! Was " << nnVersion << ". Falling back to v3." << std::endl;
-    }
-
-    if (nnVersion == 2) {
-        _nudenet = std::make_unique<NudeNetV2>();
-    } else {
-        _nudenet = std::make_unique<NudeNetV3>();
-    }
+    _nudenet = std::make_unique<NudeNetV3>();
 
     if (!(mode == 's' or mode == 'p')) {
         std::cerr << "WARNING: mode should be s or p. Was" << mode << ". Falling back to 's'." << std::endl;
@@ -84,9 +75,6 @@ ImagePipeline::ImagePipeline(const int max_workers, const int nnVersion, const c
     }
 }
 
-ImagePipeline::ImagePipeline(const int max_workers, const char mode) : ImagePipeline(max_workers, 3, mode) {}
-ImagePipeline::ImagePipeline(const int max_workers, const int nnVersion) : ImagePipeline(max_workers, nnVersion, 's') {}
-ImagePipeline::ImagePipeline(const int max_workers) : ImagePipeline(max_workers, 3) {}
 
 
 ImagePipeline::~ImagePipeline() {

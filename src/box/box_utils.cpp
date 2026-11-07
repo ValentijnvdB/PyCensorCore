@@ -1,54 +1,7 @@
 #include "box_utils.h"
 
 #include <random>
-#include <clipper2/clipper.h>
-
-using namespace Clipper2Lib;
-
-// -------------------------------------- helpers --------------------------------------
-
-/** Convert vector of cv::Points to Clipper2 PathD */
-static PathD toPathD(const std::vector<cv::Point>& pts) {
-    PathD path;
-    path.reserve(pts.size());
-    for (const auto& p : pts)
-        path.emplace_back(static_cast<double>(p.x), static_cast<double>(p.y));
-    return path;
-}
-
-/** Convert Clipper2 PathD to vector of cv::Points */
-static std::vector<cv::Point> fromPathD(const PathD& path) {
-    std::vector<cv::Point> pts;
-    pts.reserve(path.size());
-    for (const auto& p : path)
-        pts.emplace_back(static_cast<int>(std::round(p.x)),
-                         static_cast<int>(std::round(p.y)));
-    return pts;
-}
-
-/** Returns true if the two closed polygons share any area or boundary. */
-static bool polygonsIntersect(const std::vector<cv::Point>& a,
-                               const std::vector<cv::Point>& b) {
-    const PathsD subj = { toPathD(a) };
-    const PathsD clip = { toPathD(b) };
-    const auto solution = Intersect(subj, clip, FillRule::NonZero);
-    return !solution.empty();
-}
-
-/** Union two polygons and return the outer boundary of the result. */
-static std::vector<cv::Point> unionPolygons(const std::vector<cv::Point>& a,
-                                             const std::vector<cv::Point>& b) {
-    const PathsD subj = { toPathD(a) };
-    const PathsD clip = { toPathD(b) };
-    PathsD solution = Union(subj, clip, FillRule::NonZero);
-    // Take the largest area path as the outer boundary
-    if (solution.empty()) return a;
-    const auto& best = *std::max_element(solution.begin(), solution.end(),
-        [](const PathD& x, const PathD& y) {
-            return std::abs(Area(x)) < std::abs(Area(y));
-        });
-    return fromPathD(best);
-}
+#include "../geometry/polygon.h"
 
 // -------------------------------------- mergeBoxes --------------------------------------
 

@@ -185,16 +185,16 @@ add_library(lib_censor_core SHARED
         src/pipeline/pipeline_utils.cpp
         src/pipeline/pipeline_utils.h
 
+        # geometry
+        src/geometry/polygon.h
+        src/geometry/polygon.cpp
+
         # models
         src/models/yolo.cpp
         src/models/yolo.h
 
         src/models/nudenet/generic.h
         src/models/nudenet/labels.h
-        src/models/nudenet/nudenet.h
-        src/models/nudenet/nudenet.cpp
-        src/models/nudenet/v2.cpp
-        src/models/nudenet/v2.h
         src/models/nudenet/v3.cpp
         src/models/nudenet/v3.h
 

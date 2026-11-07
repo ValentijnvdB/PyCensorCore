@@ -30,10 +30,7 @@ struct WriteTask {
 
 class ImagePipeline {
 public:
-    explicit ImagePipeline(int max_workers);
-    explicit ImagePipeline(int max_workers, int nnVersion);
-    explicit ImagePipeline(int max_workers, char mode);
-    explicit ImagePipeline(int max_workers, int nnVersion, char mode);
+    explicit ImagePipeline(int max_workers = 4, char mode = 's');
     virtual ~ImagePipeline();
 
     void start();

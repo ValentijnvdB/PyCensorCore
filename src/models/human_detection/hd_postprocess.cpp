@@ -5,6 +5,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include "../../config/general_config.h"
+#include "../../geometry/polygon.h"
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -14,30 +15,6 @@ namespace {
 
 float sigmoid(float x) {
     return 1.0f / (1.0f + std::exp(-x));
-}
-
-std::vector<cv::Point> chaikin(const std::vector<cv::Point>& points, int iterations = 2) {
-if (points.size() < 3) return points;
-
-std::vector<cv::Point> result = points;
-
-for (int i = 0; i < iterations; ++i) {
-    std::vector<cv::Point> next;
-    const int n = result.size();
-    next.reserve(n * 2);
-
-    for (int j = 0; j < n; ++j) {
-        const cv::Point& p0 = result[j];
-        const cv::Point& p1 = result[(j + 1) % n];
-
-        next.emplace_back( (3 * p0.x + p1.x) / 4, (3 * p0.y + p1.y) / 4 );
-        next.emplace_back( (p0.x + 3 * p1.x) / 4, (p0.y + 3 * p1.y) / 4 );
-    }
-
-    result = std::move(next);
-}
-
-return result;
 }
 
 } // namespace

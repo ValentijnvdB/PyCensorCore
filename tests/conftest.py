@@ -128,8 +128,8 @@ def app_config(cc, workdir: Path, models_dir: Path):
 @pytest.fixture(scope="session")
 def pipelines(cc, app_config):
     """One sequential ('s') and one parallel ('p') pipeline for the whole session."""
-    seq = cc.ImagePipeline(max_workers=2, nn_version=3, mode="s")
-    par = cc.ImagePipeline(max_workers=2, nn_version=3, mode="p")
+    seq = cc.ImagePipeline(max_workers=2, mode="s")
+    par = cc.ImagePipeline(max_workers=2, mode="p")
     seq.start()
     par.start()
     yield {"s": seq, "p": par}

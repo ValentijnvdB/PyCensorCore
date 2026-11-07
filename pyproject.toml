@@ -28,6 +28,7 @@ Issues = "https://github.com/ValentijnvdB/PyCensorCore/issues"
 cmake.build-type = "Release"
 wheel.packages = ["censor_core"]
 wheel.py-api = "cp310"
+build-dir = "build/{wheel_tag}"  # persistent dir -> incremental rebuilds
 cmake.args = ["-DENABLE_CUDA=ON"]
 
 # ################### CPU-only override (activated when CENSOR_CORE_CUDA=0) ###################
