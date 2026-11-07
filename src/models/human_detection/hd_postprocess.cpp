@@ -50,7 +50,12 @@ std::vector<Body> postprocessHD(
 
     // End2end layout: [x1, y1, x2, y2, conf, class_id, coeff0..coeffN]
     constexpr int kConfOffset  = 4;
-    constexpr int kCoeffOffset = 6; // class_id occupies index 5
+    constexpr int kClassOffset = 5;
+    constexpr int kCoeffOffset = 6;
+    // Only people are bodies. The model is COCO-trained, where class 0 is
+    // 'person'; other objects (bus, tie, ...) must not become bodies.
+    // TODO(v2 phase 3): replace with a configurable class filter.
+    constexpr int kPersonClass = 0;
     if (rowStride != kCoeffOffset + numProtos) return {};
 
     // Model input spatial dimensions (e.g. 640 x 640).
@@ -77,6 +82,9 @@ std::vector<Body> postprocessHD(
 
         if (bx2 <= bx1 || by2 <= by1)
             continue; // degenerate / padding detection
+
+        if (static_cast<int>(row[kClassOffset]) != kPersonClass)
+            continue;
 
         // -------------------------------- Confidence --------------------------------
         const float conf = row[kConfOffset];
