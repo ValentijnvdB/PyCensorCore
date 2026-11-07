@@ -124,9 +124,11 @@ static std::optional<CensorConfig> optionalCensorConfig(const py::object& o) {
     return censorConfigFromPyDict(o.cast<py::dict>());
 }
 
-static PipelineConfig pipelineConfigFromPy(const py::object& models, const py::object& landmarks, const std::string& device) {
+static PipelineConfig pipelineConfigFromPy(const py::object& models, const py::object& landmarks, const std::string& device,
+                                           const py::object& threads) {
     json j;
-    j["device"] = device;
+    j["device"]  = device;
+    j["threads"] = pyToJson(threads);
     j["models"] = pyToJson(models);
     if (!landmarks.is_none()) j["landmarks"] = pyToJson(landmarks);
     return pipelineConfigFromJson(j, std::filesystem::current_path());
@@ -156,8 +158,9 @@ static std::shared_ptr<JobHandle> wait_any(const std::vector<std::shared_ptr<Job
 /** Python-facing YOLO model: owns a running YoloRunner. */
 class PyYoloModel {
 public:
-    PyYoloModel(const std::string& path, const bool gpu, const int cudaDevice, YoloOptions options)
-        : _runner(std::filesystem::path(path).filename().string(), path, Device{gpu, cudaDevice}, std::move(options)) {
+    PyYoloModel(const std::string& path, const bool gpu, const int cudaDevice, const int threads, YoloOptions options)
+        : _runner(std::filesystem::path(path).filename().string(), path,
+                  Device{gpu, cudaDevice, threads > 0 ? threads : (gpu ? 1 : autoThreads(1))}, std::move(options)) {
         _runner.start();
     }
     ~PyYoloModel() { _runner.stop(); }
@@ -198,7 +201,7 @@ the keyword arguments override them.
                          const float min_confidence, const float nms_iou, const bool agnostic_nms,
                          const int max_det, const float mask_threshold,
                          const py::list& classes, std::vector<std::string> names, const int imgsz,
-                         std::map<std::string, std::string> labels, const std::string& label_prefix) {
+                         std::map<std::string, std::string> labels, const std::string& label_prefix, const int threads) {
                  YoloOptions o;
                  o.resize         = resizeModeFromString(resize);
                  o.layout         = layoutFromString(layout);
@@ -215,7 +218,7 @@ the keyword arguments override them.
                  o.label_prefix   = label_prefix;
                  o.names          = std::move(names);
                  o.imgsz          = imgsz;
-                 return std::make_unique<PyYoloModel>(path, gpu, cuda_device, std::move(o));
+                 return std::make_unique<PyYoloModel>(path, gpu, cuda_device, threads, std::move(o));
              }),
              py::arg("path"), py::kw_only(),
              py::arg("gpu") = false, py::arg("cuda_device") = 0,
@@ -224,7 +227,7 @@ the keyword arguments override them.
              py::arg("max_det") = 300, py::arg("mask_threshold") = 0.5f,
              py::arg("classes") = py::list(), py::arg("names") = std::vector<std::string>{},
              py::arg("imgsz") = 0, py::arg("labels") = std::map<std::string, std::string>{},
-             py::arg("label_prefix") = "")
+             py::arg("label_prefix") = "", py::arg("threads") = 0)
         .def("detect", &PyYoloModel::detect, py::arg("image"), py::arg("size") = 0,
              "Runs the model on a BGR uint8 image. size sets the input size of dynamic-input models.")
         .def_property_readonly("names", [](const PyYoloModel& m) { return m.model().names(); })
@@ -369,11 +372,12 @@ Load the models from a pipeline.yml with ImagePipeline.from_yaml(path), or pass
 the same structure directly: ImagePipeline(models=[{...}], landmarks={...}).
 )doc")
         .def(py::init([](const py::list& models, const py::object& landmarks, const std::string& device,
-                         const int max_workers, const char mode) {
-                 return std::make_unique<ImagePipeline>(pipelineConfigFromPy(models, landmarks, device), max_workers, mode);
+                         const int max_workers, const char mode, const py::object& threads) {
+                 return std::make_unique<ImagePipeline>(pipelineConfigFromPy(models, landmarks, device, threads),
+                                                        max_workers, mode);
              }),
              py::arg("models"), py::arg("landmarks") = py::none(), py::arg("device") = "cpu",
-             py::arg("max_workers") = 4, py::arg("mode") = 's')
+             py::arg("max_workers") = 4, py::arg("mode") = 's', py::arg("threads") = "auto")
         .def_static("from_yaml", [](const std::string& path, const int max_workers, const char mode) {
                  return std::make_unique<ImagePipeline>(loadPipelineConfig(path), max_workers, mode);
              },
@@ -524,10 +528,11 @@ the same structure directly: ImagePipeline(models=[{...}], landmarks={...}).
 
     // ------------------------------------ VideoPipeline ------------------------------------
     py::class_<VideoPipeline>(m, "VideoPipeline")
-        .def_static("from_yaml", [](const std::string& path, const int max_workers, const int max_concurrent_jobs) {
-                 return std::make_unique<VideoPipeline>(loadPipelineConfig(path), max_workers, max_concurrent_jobs);
+        .def_static("from_yaml", [](const std::string& path, const int max_workers, const int max_concurrent_jobs,
+                                    const char mode) {
+                 return std::make_unique<VideoPipeline>(loadPipelineConfig(path), max_workers, max_concurrent_jobs, mode);
              },
-             py::arg("path"), py::arg("max_workers") = 4, py::arg("max_concurrent_jobs") = 128,
+             py::arg("path"), py::arg("max_workers") = 4, py::arg("max_concurrent_jobs") = 128, py::arg("mode") = 's',
              "Creates (and starts) its own ImagePipeline from a pipeline.yml.")
         .def(py::init([](ImagePipeline* pipeline, int max_concurrent_jobs) {
                 // The caller retains ownership; VideoPipeline stores a raw pointer.

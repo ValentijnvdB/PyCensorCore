@@ -71,6 +71,7 @@ Class names, input size and output layout are read from the model's metadata.
 | Key | Default | |
 |---|---|---|
 | `device` | `cpu` | default device for every model: `cpu`, `cuda` or `cuda:N` |
+| `threads` | `auto` | default ONNX Runtime CPU threads per model: a number, or `auto` (CPU models split the logical cores evenly; GPU models get 1) |
 | `models` | required | list of models (below) |
 | `landmarks` | none | optional eye-landmark stage (below) |
 
@@ -95,6 +96,7 @@ Class names, input size and output layout are read from the model's metadata.
 | `layout` | `auto` | `auto`, `v8` or `end2end` |
 | `run_on` | | cascade: run on crops of these labels instead of the whole image |
 | `crop_padding` | `0.1` | cascade: grow each crop by this fraction (half on each side) |
+| `threads` | top-level `threads` | CPU threads for this model |
 
 Every label must be unique across all models; a collision is an error. Use `labels` or
 `label_prefix` to rename.
@@ -107,6 +109,7 @@ Every label must be unique across all models; a collision is an error. Use `labe
 | `run_on` | required | face label → eye label it produces |
 | `min_face_score` | `0.05` | faces below this score are skipped |
 | `device` | top-level `device` | |
+| `threads` | top-level `threads` | CPU threads for the landmark model |
 
 **Pipeline options** (Python): `max_workers` (CPU threads, default 4) and `mode`. In mode `'s'`
 models run one at a time, and a model only used by `clip_to` runs only when a detection needs

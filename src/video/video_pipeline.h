@@ -37,8 +37,9 @@ public:
      * @param config       model settings forwarded to the ImagePipeline.
      * @param max_workers  forwarded to ImagePipeline constructor.
      * @param max_concurrent_jobs maximum active jobs at the time
+     * @param mode         forwarded to the ImagePipeline: 's' or 'p'
      */
-    explicit VideoPipeline(const PipelineConfig& config, int max_workers, int max_concurrent_jobs);
+    explicit VideoPipeline(const PipelineConfig& config, int max_workers, int max_concurrent_jobs, char mode = 's');
 
     /**
      * Create a VideoPipeline that wraps an existing, already-started ImagePipeline.

@@ -9,12 +9,12 @@
 using json = nlohmann::json;
 namespace fs = std::filesystem;
 
-static const std::vector<std::string> ROOT_KEYS = {"device", "models", "landmarks"};
+static const std::vector<std::string> ROOT_KEYS = {"device", "threads", "models", "landmarks"};
 static const std::vector<std::string> MODEL_KEYS = {
     "name", "path", "device", "resize", "layout", "imgsz", "min_confidence", "nms_iou", "agnostic_nms",
-    "max_det", "mask_threshold", "classes", "names", "labels", "label_prefix", "run_on", "crop_padding",
+    "max_det", "mask_threshold", "classes", "names", "labels", "label_prefix", "run_on", "crop_padding", "threads",
 };
-static const std::vector<std::string> LANDMARK_KEYS = {"path", "device", "run_on", "min_face_score"};
+static const std::vector<std::string> LANDMARK_KEYS = {"path", "device", "run_on", "min_face_score", "threads"};
 
 Device parseDevice(const std::string& s) {
     std::string v = s;
@@ -27,6 +27,13 @@ Device parseDevice(const std::string& s) {
         } catch (...) {}
     }
     throw std::invalid_argument("unknown device '" + s + "' (expected cpu, cuda or cuda:N)");
+}
+
+/** `threads`: a positive number or "auto" (returned as 0, resolved once every model is known). */
+static int parseThreads(const json& j, const std::string& where) {
+    if (j.is_string() && j.get<std::string>() == "auto") return 0;
+    if (j.is_number_integer() && j.get<int>() >= 1) return j.get<int>();
+    throw std::runtime_error((where.empty() ? "" : where + ".") + "threads must be a positive number or 'auto'");
 }
 
 static std::string resolvePath(const std::string& p, const fs::path& baseDir) {
@@ -60,6 +67,7 @@ static ModelSpec parseModel(const json& j, const Device& defaultDevice, const fs
     m.name   = j.value("name", fs::path(m.path).stem().string());
     m.device = j.contains("device") ? parseDevice(j["device"].get<std::string>()) : defaultDevice;
     const std::string here = "model '" + m.name + "'";
+    m.device.threads = j.contains("threads") ? parseThreads(j["threads"], here) : defaultDevice.threads;
 
     auto& o = m.options;
     if (j.contains("resize"))         o.resize         = resizeModeFromString(j["resize"].get<std::string>());
@@ -103,6 +111,7 @@ static LandmarkSpec parseLandmarks(const json& j, const Device& defaultDevice, c
     LandmarkSpec l;
     l.path   = resolvePath(j["path"].get<std::string>(), baseDir);
     l.device = j.contains("device") ? parseDevice(j["device"].get<std::string>()) : defaultDevice;
+    l.device.threads = j.contains("threads") ? parseThreads(j["threads"], "landmarks") : defaultDevice.threads;
     for (const auto& [face, eye] : j["run_on"].items()) l.run_on[face] = eye.get<std::string>();
     l.min_face_score = j.value("min_face_score", l.min_face_score);
     return l;
@@ -112,7 +121,8 @@ PipelineConfig pipelineConfigFromJson(const json& root, const fs::path& baseDir)
     if (!root.is_object()) throw std::runtime_error("the pipeline config must be a mapping");
     warnUnknownKeys(root, ROOT_KEYS, "the pipeline config");
 
-    const Device device = parseDevice(root.value("device", std::string("cpu")));
+    Device device = parseDevice(root.value("device", std::string("cpu")));
+    device.threads = root.contains("threads") ? parseThreads(root["threads"], "") : 0;
 
     PipelineConfig config;
     if (root.contains("models")) {
@@ -124,6 +134,16 @@ PipelineConfig pipelineConfigFromJson(const json& root, const fs::path& baseDir)
         config.landmarks = parseLandmarks(root["landmarks"], device, baseDir);
 
     if (config.models.empty()) throw std::runtime_error("the pipeline config has no models");
+
+    // threads: auto -> the CPU models split the cores; a GPU model only runs the
+    // few ops CUDA lacks on the CPU, so one thread is enough.
+    std::vector<Device*> devices;
+    for (auto& m : config.models) devices.push_back(&m.device);
+    if (config.landmarks) devices.push_back(&config.landmarks->device);
+    const int cpuSessions = static_cast<int>(std::count_if(devices.begin(), devices.end(),
+                                                           [](const Device* d) { return !d->gpu; }));
+    for (Device* d : devices)
+        if (d->threads == 0) d->threads = d->gpu ? 1 : autoThreads(cpuSessions);
 
     std::set<std::string> names;
     for (const auto& m : config.models) {

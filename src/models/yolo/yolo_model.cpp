@@ -420,14 +420,19 @@ std::vector<Polygon> YoloModel::maskPolygons(const Candidate& c, const DetectorO
     constexpr float kOutside = -50.f;
     cv::Mat logits(mh, mw, CV_32FC1, cv::Scalar(kOutside));
     const size_t plane = static_cast<size_t>(mh) * mw;
+    // Row by row, one prototype plane at a time: the inner loop walks contiguous
+    // memory (and vectorises) instead of jumping a whole plane per coefficient.
+    // Each pixel still sums k = 0..nm-1 in order, so the result is unchanged.
+    const int roiW = px2 - px1;
     for (int y = py1; y < py2; ++y) {
-        auto* dst = logits.ptr<float>(y);
-        for (int x = px1; x < px2; ++x) {
-            const size_t idx = static_cast<size_t>(y) * mw + x;
-            float v = 0.f;
-            for (int k = 0; k < nm; ++k)
-                v += coeffs[k] * protos[k * plane + idx];
-            dst[x] = v;
+        float* dst = logits.ptr<float>(y) + px1;
+        std::fill(dst, dst + roiW, 0.f);
+        const float* row = protos + static_cast<size_t>(y) * mw + px1;
+        for (int k = 0; k < nm; ++k) {
+            const float  ck  = coeffs[k];
+            const float* src = row + k * plane;
+            for (int x = 0; x < roiW; ++x)
+                dst[x] += ck * src[x];
         }
     }
 

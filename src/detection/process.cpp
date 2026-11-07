@@ -1,5 +1,9 @@
 #include "process.h"
 
+#include <chrono>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <random>
 #include <opencv2/imgproc.hpp>
 
@@ -151,6 +155,61 @@ std::vector<Box> buildBoxes(
 // ---------------------------- generateOverlay ----------------------------
 namespace fs = std::filesystem;
 
+/** Every regular file under the targets (recursively). */
+static std::vector<fs::path> scanStickers(const std::vector<fs::path>& targets) {
+    std::vector<fs::path> all_files;
+    for (const auto& target : targets) {
+        std::error_code ec;
+        if (!fs::is_directory(target, ec)) continue;
+
+        for (auto it = fs::recursive_directory_iterator(target, fs::directory_options::skip_permission_denied, ec);
+             it != fs::recursive_directory_iterator();
+             it.increment(ec))
+        {
+            if (ec) { ec.clear(); continue; }  // skip bad entries
+            if (fs::is_regular_file(it->path(), ec))
+                all_files.push_back(fs::absolute(it->path(), ec));
+        }
+    }
+    return all_files;
+}
+
+/**
+ * The sticker files of a stickers folder + categories. Scanning the folder for
+ * every box on every frame is slow on live streams and videos, so the list is
+ * kept for a few seconds; stickers added while running are picked up after that.
+ */
+static std::shared_ptr<const std::vector<fs::path>> stickerFiles(const fs::path& base_path,
+                                                                 const std::vector<std::string>& subdirs) {
+    using Clock = std::chrono::steady_clock;
+    constexpr auto MAX_AGE = std::chrono::seconds(5);
+    struct Entry { Clock::time_point scanned; std::shared_ptr<const std::vector<fs::path>> files; };
+    static std::mutex mutex;
+    static std::map<std::string, Entry> cache;
+
+    std::string key = base_path.string();
+    for (const auto& s : subdirs) key += '\0' + s;
+
+    {
+        std::lock_guard lock(mutex);
+        if (const auto it = cache.find(key); it != cache.end() && Clock::now() - it->second.scanned < MAX_AGE)
+            return it->second.files;
+    }
+
+    std::vector<fs::path> targets;
+    if (subdirs.empty()) {
+        targets.push_back(base_path);
+    } else {
+        for (const auto& s : subdirs)
+            targets.emplace_back(base_path / s);
+    }
+    auto files = std::make_shared<const std::vector<fs::path>>(scanStickers(targets));
+
+    std::lock_guard lock(mutex);
+    cache[key] = Entry{Clock::now(), files};
+    return files;
+}
+
 /**
  * Pick a random file from the sub-folders of the stickers directory.
  * @param base_path The stickers root folder.
@@ -158,46 +217,12 @@ namespace fs = std::filesystem;
  * @return Absolute path of the picked file, or "" if none was found.
  */
 static std::string pickSticker(const fs::path& base_path, const std::vector<std::string>& subdirs) {
-    std::vector<fs::path> all_files;
+    const auto files = stickerFiles(base_path, subdirs);
+    if (files->empty()) return "";
 
-    // 1. Determine which paths to search.
-    std::vector<fs::path> targets;
-    if (subdirs.empty()) {
-        targets.push_back(base_path);
-    } else {
-        for (const auto& s : subdirs) {
-            targets.emplace_back(base_path / s);
-        }
-    }
-
-    // 2. Recursively find all regular files in those directories
-    for (const auto& target : targets) {
-        if (!fs::exists(target) || !fs::is_directory(target)) continue;
-
-        std::error_code ec;
-        for (auto it = fs::recursive_directory_iterator(target, fs::directory_options::skip_permission_denied, ec);
-             it != fs::recursive_directory_iterator();
-             it.increment(ec))
-        {
-            if (ec) { ec.clear(); continue; }  // skip bad entries
-            if (fs::is_regular_file(it->path()))
-                all_files.push_back(it->path());
-        }
-    }
-
-    // 3. If no files were found, return an empty string
-    if (all_files.empty()) {
-        return "";
-    }
-
-    // 4. Pick a random index
-    std::random_device rd;
-    std::mt19937 gen(rd());
-    std::uniform_int_distribution<> dis(0, all_files.size() - 1);
-
-    const fs::path picked = all_files[dis(gen)];
-
-    return fs::absolute(picked).string();
+    static thread_local std::mt19937 rng{ std::random_device{}() };
+    std::uniform_int_distribution<size_t> dist(0, files->size() - 1);
+    return (*files)[dist(rng)].string();
 }
 
 

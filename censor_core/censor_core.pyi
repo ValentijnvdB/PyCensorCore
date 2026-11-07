@@ -61,7 +61,10 @@ class YoloModel:
         imgsz: int = 0,
         labels: dict[str, str] = ...,
         label_prefix: str = "",
-    ) -> None: ...
+        threads: int = 0,
+    ) -> None:
+        """threads: ONNX Runtime CPU threads; 0 = every logical core (1 on the GPU)."""
+        ...
     def detect(self, image: npt.NDArray[np.uint8], size: int = 0) -> list[DetectionDict]:
         """Runs the model on a BGR image. size sets the input size of dynamic-input models."""
         ...
@@ -244,11 +247,17 @@ class ImagePipeline:
         Optional landmark (eye) stage, as in ``landmarks:`` of a pipeline.yml.
     device:
         Default device for every model: ``"cpu"``, ``"cuda"`` or ``"cuda:N"``.
+    threads:
+        Default ONNX Runtime CPU threads per model, as ``threads:`` in a
+        pipeline.yml: a number, or ``"auto"`` (CPU models split the cores).
     max_workers:
         Number of CPU worker threads in the thread pool (default: 4).
     mode:
         ``'s'``: one model at a time, clip_to-only models only when a detection
-        needs clipping. ``'p'``: independent models run in parallel.
+        needs clipping. ``'p'``: independent models run in parallel, and
+        clip_to-only models always run. ``'s'`` does the least work, which suits
+        batches with many jobs in flight; ``'p'`` has the lowest latency per
+        image, which suits live streams with one frame in flight.
 
     Typical usage::
 
@@ -274,6 +283,7 @@ class ImagePipeline:
         device: str = "cpu",
         max_workers: int = 4,
         mode: str = "s",
+        threads: int | Literal["auto"] = "auto",
     ) -> None: ...
 
     @staticmethod
@@ -489,11 +499,14 @@ class VideoPipeline:
 
     # ── owned pipeline ────────────────────────────────────────────────────────
     @staticmethod
-    def from_yaml(path: str, max_workers: int = 4, max_concurrent_jobs: int = 128) -> VideoPipeline:
+    def from_yaml(
+        path: str, max_workers: int = 4, max_concurrent_jobs: int = 128, mode: str = "s"
+    ) -> VideoPipeline:
         """
         Create a ``VideoPipeline`` with its own (started) ``ImagePipeline``
         loaded from a pipeline.yml. ``max_concurrent_jobs`` is the maximum
-        number of frames in flight at once.
+        number of frames in flight at once; ``mode`` is the ImagePipeline's
+        ``'s'`` or ``'p'``.
         """
         ...
 

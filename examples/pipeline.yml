@@ -6,6 +6,7 @@
 # and the PFLD landmark model for eye bars.
 
 device: cpu                      # cpu | cuda | cuda:N  (default for every model)
+threads: auto                    # CPU threads per model; auto = CPU models split the cores
 
 models:
   - name: nudenet

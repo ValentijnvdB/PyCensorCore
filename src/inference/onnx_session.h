@@ -13,7 +13,15 @@
 struct Device {
     bool gpu            = false;
     int  cuda_device_id = 0;
+    int  threads        = 1;   // ONNX Runtime intra-op CPU threads (>= 1)
 };
+
+/**
+ * Intra-op threads for one of `cpuSessions` CPU models that share the machine:
+ * the logical cores split evenly, at least 1. Giving every session all cores
+ * oversubscribes the CPU and is slower than splitting them.
+ */
+int autoThreads(int cpuSessions);
 
 /**
  * Owns one ONNX Runtime session.

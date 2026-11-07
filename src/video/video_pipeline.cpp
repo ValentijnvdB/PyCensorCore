@@ -117,9 +117,10 @@ std::vector<unsigned int> censorFrames(const double censor_fps, const double vid
 //  VideoPipeline — construction / destruction
 // ------------------------------------------------------------------------
 
-VideoPipeline::VideoPipeline(const PipelineConfig& config, const int max_workers, const int max_concurrent_jobs)
+VideoPipeline::VideoPipeline(const PipelineConfig& config, const int max_workers, const int max_concurrent_jobs,
+                             const char mode)
     : _max_concurrent_jobs(max_concurrent_jobs)
-    , _owned_pipeline(std::make_unique<ImagePipeline>(config, max_workers))
+    , _owned_pipeline(std::make_unique<ImagePipeline>(config, max_workers, mode))
     , _pipeline(_owned_pipeline.get())
 {
     _owned_pipeline->start();

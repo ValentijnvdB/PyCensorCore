@@ -1,7 +1,9 @@
 #include "onnx_session.h"
 
 #include <iostream>
+#include <algorithm>
 #include <stdexcept>
+#include <thread>
 
 #include <onnxruntime_cxx_api.h>
 
@@ -16,6 +18,11 @@ Ort::Env& env() {
 }
 
 } // namespace
+
+int autoThreads(const int cpuSessions) {
+    const int cores = static_cast<int>(std::thread::hardware_concurrency());
+    return std::max(1, cores / std::max(1, cpuSessions));
+}
 
 struct OnnxSession::Impl {
     Ort::Session              session{nullptr};
@@ -32,7 +39,7 @@ OnnxSession::OnnxSession(const std::string& modelPath, const Device& device, std
     Ort::Env& ortEnv = env();
 
     Ort::SessionOptions opts;
-    opts.SetIntraOpNumThreads(1);
+    opts.SetIntraOpNumThreads(std::max(1, device.threads));
     opts.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
 
     if (device.gpu) {
@@ -45,7 +52,7 @@ OnnxSession::OnnxSession(const std::string& modelPath, const Device& device, std
             std::cout << "[" << _name << "] CUDA unavailable, falling back to CPU: " << e.what() << std::endl;
         }
     } else {
-        std::cout << "[" << _name << "] Using CPU." << std::endl;
+        std::cout << "[" << _name << "] Using CPU, " << std::max(1, device.threads) << " thread(s)." << std::endl;
     }
 
     try {
