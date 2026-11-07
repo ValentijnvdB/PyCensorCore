@@ -64,9 +64,9 @@
     std::FILE *pipe = ::popen(cmd.c_str(), "r");
     if (!pipe) return false;
     char buf[16] = {};
-    std::fgets(buf, sizeof(buf), pipe);
+    const bool read = std::fgets(buf, sizeof(buf), pipe) != nullptr;
     ::pclose(pipe);
-    return std::string(buf).find("audio") != std::string::npos;
+    return read && std::string(buf).find("audio") != std::string::npos;
 }
 
 int runCommand(const std::string &cmd) {

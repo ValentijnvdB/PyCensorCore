@@ -1,8 +1,10 @@
 cmake_minimum_required(VERSION 3.21...4.1)
 
 # ============================ Project ============================
-project(CensorCore)
-set(CMAKE_CXX_STANDARD 17)
+project(CensorCore LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(ENABLE_CUDA "Build with CUDA/TensorRT ONNX Runtime providers" ON)
 
@@ -135,6 +137,7 @@ message(STATUS "ORT providers:   ${ORT_PROVIDER_LIBS}")
 find_package(OpenCV REQUIRED)
 find_package(Clipper2 REQUIRED)
 find_package(yaml-cpp REQUIRED)
+find_package(nlohmann_json 3 REQUIRED)
 find_package(pybind11 REQUIRED)
 
 # ============================ Censor Core Library ============================
@@ -232,6 +235,7 @@ target_link_libraries(lib_censor_core
         opencv_imgcodecs
         opencv_videoio
         opencv_dnn
+        nlohmann_json::nlohmann_json
         PRIVATE
         ${ORT_SHARED_LIB}
         yaml-cpp::yaml-cpp
