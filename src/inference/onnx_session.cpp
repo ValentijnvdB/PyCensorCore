@@ -8,9 +8,11 @@
 namespace {
 
 // ORT recommends a single Env per process; it must outlive every session.
+// Deliberately leaked: destroying it during static destruction, after the CUDA
+// runtime has started tearing down, corrupts the heap and aborts the process.
 Ort::Env& env() {
-    static Ort::Env instance(ORT_LOGGING_LEVEL_WARNING, "censor_core");
-    return instance;
+    static Ort::Env* instance = new Ort::Env(ORT_LOGGING_LEVEL_WARNING, "censor_core");
+    return *instance;
 }
 
 } // namespace
