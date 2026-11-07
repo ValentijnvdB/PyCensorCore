@@ -1,11 +1,7 @@
 #ifndef CENSORCORE_WATERMARK_H
 #define CENSORCORE_WATERMARK_H
 
-#include <string>
-
-#include <opencv2/core/types.hpp>
-
-const std::string GITHUB_LOGO = "./assets/github_logo.png";
+#include <opencv2/core/mat.hpp>
 
 void applyWatermark(cv::Mat &image);
 

@@ -255,6 +255,7 @@ CensorConfig censorConfigFromJson(const json& root) {
         .force_inverse_censor           = root.value("force_inverse_censor",           false),
         .inverse_censor_style           = inverseCensorStyle,
         .enable_watermark               = root.value("enable_watermark",               false),
+        .stickers_dir                   = root.value("stickers_dir",                   std::string("./data/stickers")),
         .body_conf_threshold            = root.value("body_conf_threshold",           0.5f),
         .requires_body_seg              = anyRequireBodySeg(featuresToCensor),
         .has_body_seg_override          = has_body_seg_override,

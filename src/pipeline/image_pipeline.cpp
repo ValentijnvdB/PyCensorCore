@@ -188,15 +188,18 @@ void ImagePipeline::write_worker() {
         if (!item->has_value())
             break;
 
+        // An exception escaping this thread would std::terminate the whole
+        // process, so failures are logged instead.
         const auto&[data, output_path] = item->value();
-        if (std::holds_alternative<cv::Mat>(data)) {
-            if (auto image = std::get<cv::Mat>(data); !cv::imwrite(output_path.string(), image))
-                std::cerr << "[writer] cv::imwrite failed: " << output_path << "\n";
-        } else if (std::holds_alternative<ImageDetectionOutput>(data)) {
-            auto d = std::get<ImageDetectionOutput>(data);
-            writeImageCache(output_path, d, _config);
-        } else {
-            std::cerr << "[writer] unknown type when writing to " << output_path << "\n";
+        try {
+            if (std::holds_alternative<cv::Mat>(data)) {
+                if (!cv::imwrite(output_path.string(), std::get<cv::Mat>(data)))
+                    std::cerr << "[writer] cv::imwrite failed: " << output_path << "\n";
+            } else {
+                writeImageCache(output_path, std::get<ImageDetectionOutput>(data), _config);
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "[writer] failed to write " << output_path << ": " << e.what() << "\n";
         }
     }
 }
@@ -233,10 +236,8 @@ void ImagePipeline::processOne(std::shared_ptr<Job>& job)
 
     // --- Step 2: check the cache ---
     std::optional<std::filesystem::path> cache_file;
-    if (job->useCache) {
-        const auto cacheBaseDir = job->cacheBaseDir.value_or(
-            std::filesystem::path("./cache/image"));
-        cache_file = cacheBaseDir / hashImage(job->image);
+    if (job->useCache && job->cacheBaseDir.has_value()) {
+        cache_file = *job->cacheBaseDir / hashImage(job->image);
     }
 
     ImageDetectionOutput detection;
@@ -265,7 +266,7 @@ void ImagePipeline::processOne(std::shared_ptr<Job>& job)
         }
 
         // write to cache
-        if (job->useCache) {
+        if (cache_file.has_value()) {
             _write_queue.push(WriteTask{
                 .data        = detection,
                 .output_path = cache_file.value(),

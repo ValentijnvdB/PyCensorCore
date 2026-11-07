@@ -237,10 +237,8 @@ PYBIND11_MODULE(censor_core, m) {
             [](const Job&) -> py::object {
                 return py::none();  // CensorConfig is opaque on the Python side
             },
-            [](Job& j, py::object v) {
-                j.config = v.is_none()
-                    ? loadCensorConfig("./default_censor_config.yml") // TODO use setting from central place
-                    : censorConfigFromPyDict(v.cast<py::dict>());
+            [](Job& j, const py::dict& v) {
+                j.config = censorConfigFromPyDict(v);
             })
         .def_readwrite("job_id",           &Job::job_id)
         .def_readwrite("size",             &Job::size)
@@ -396,9 +394,8 @@ PYBIND11_MODULE(censor_core, m) {
             [](const VideoJob&) -> py::object {
                 return py::none();  // CensorConfig is opaque on the Python side
             },
-            [](VideoJob& j, py::object v) {
-                if (!v.is_none())
-                    j.config = censorConfigFromPyDict(v.cast<py::dict>());
+            [](VideoJob& j, const py::dict& v) {
+                j.config = censorConfigFromPyDict(v);
             })
         .def_readwrite("job_id",          &VideoJob::job_id)
         .def_readwrite("size",            &VideoJob::size)

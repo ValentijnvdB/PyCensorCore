@@ -216,6 +216,7 @@ ImageDetectionOutput readImageCache(const std::optional<std::string> &path, cons
 
 void writeImageCache(const std::optional<std::string> &path, const ImageDetectionOutput &data, const CoreConfig &config) {
     if (!path.has_value()) return;
+    std::filesystem::create_directories(std::filesystem::path(*path).parent_path());
 
     FileGuard fg(path->c_str(), "wb");
     if (!fg) throw std::runtime_error("Failed to open file for writing: " + *path);

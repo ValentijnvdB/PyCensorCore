@@ -110,17 +110,16 @@ Box toBox(
 namespace fs = std::filesystem;
 
 /**
- * Pick a random file from the sub-folders.
- * @param subdirs List of subdirectories to search within.
- * @return Relative path from the current working directory to the picked file.
+ * Pick a random file from the sub-folders of the stickers directory.
+ * @param base_path The stickers root folder.
+ * @param subdirs List of subdirectories to search within; empty searches all of base_path.
+ * @return Absolute path of the picked file, or "" if none was found.
  */
-static std::string pickSticker(const std::vector<std::string>& subdirs) {
+static std::string pickSticker(const fs::path& base_path, const std::vector<std::string>& subdirs) {
     std::vector<fs::path> all_files;
 
     // 1. Determine which paths to search.
-    // If subdirs is empty, we search the current working directory (root).
     std::vector<fs::path> targets;
-    const fs::path base_path = fs::current_path() / "data/stickers";
     if (subdirs.empty()) {
         targets.push_back(base_path);
     } else {
@@ -156,8 +155,7 @@ static std::string pickSticker(const std::vector<std::string>& subdirs) {
 
     const fs::path picked = all_files[dis(gen)];
 
-    // 5. Return the path relative to the current working directory
-    return fs::relative(picked, fs::current_path()).string();
+    return fs::absolute(picked).string();
 }
 
 
@@ -177,7 +175,7 @@ static std::string generateOverlay(const Overlay& overlayConfig, const CensorCon
             return ov.values[dist(rng)];
 
         } else if constexpr (std::is_same_v<T, OvSticker>) {
-            return pickSticker(ov.categories);
+            return pickSticker(config.stickers_dir, ov.categories);
         }
 
         return "";

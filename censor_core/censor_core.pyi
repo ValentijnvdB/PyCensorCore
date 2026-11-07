@@ -82,11 +82,10 @@ class Job:
         Where the censored image should be written.  ``None`` for in-memory
         only.
     cache_base_dir:
-        Root directory used for cache look-ups and writes.
+        Directory for the detection cache (created if missing). ``None``
+        disables caching.
     config:
-        A plain ``dict`` (converted to ``CensorConfig`` internally) or
-        ``None`` to use the default config loaded from
-        ``./default_censor_config.yml``.
+        A plain ``dict`` (converted to ``CensorConfig`` internally).
     size:
         Inference input size (default: 640).
     timestamp:
@@ -98,7 +97,8 @@ class Job:
     skip_existing:
         When ``True`` the job is skipped if the output file already exists.
     use_cache:
-        When ``True`` model results are read from and written to cache.
+        When ``True`` (and ``cache_base_dir`` is set) model results are read
+        from and written to the cache.
     """
 
     def __init__(
@@ -140,7 +140,7 @@ class Job:
         """Always returns ``None`` — ``CensorConfig`` is opaque on the Python side."""
         ...
     @config.setter
-    def config(self, value: dict[str, Any] | None) -> None: ...
+    def config(self, value: dict[str, Any]) -> None: ...
 
     job_id: str
     size: int
@@ -389,7 +389,7 @@ class VideoJob:
         """Always returns ``None`` — ``CensorConfig`` is opaque on the Python side."""
         ...
     @config.setter
-    def config(self, value: dict[str, Any] | None) -> None: ...
+    def config(self, value: dict[str, Any]) -> None: ...
 
     job_id: str
     size: int

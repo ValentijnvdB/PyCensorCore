@@ -76,6 +76,7 @@ struct CensorConfig {
     bool                                     force_inverse_censor;
     std::variant<CsBlur, CsPixel, CsBar>     inverse_censor_style;
     bool                                     enable_watermark;
+    std::filesystem::path                    stickers_dir;          // root folder for sticker overlays
     float                                    body_conf_threshold;
     bool                                     requires_body_seg;     // shortcut: has a feature that requires body segmentation
     bool                                     has_body_seg_override; // whether to override the body segmentation run
