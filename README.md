@@ -1,9 +1,189 @@
 # CensorCore
-CensorCore is a Python module (C++ with pybind11) to censor images and videos in real-time.
+CensorCore is a Python module (C++ with pybind11 and ONNX Runtime) that censors images and videos
+with any combination of YOLO models: body-part detectors, face or license-plate models, person
+segmentation, cascades of one model on the crops of another, and eye landmarks.
 
-> **Note:** the `v2` branch is a work in progress towards a model-agnostic 2.0 release.
-> The Python API on this branch is not stable yet.
-> Coming from 1.x? See [MIGRATION.md](MIGRATION.md).
+Coming from 1.x? See [MIGRATION.md](MIGRATION.md).
+
+- [Quick start](#quick-start)
+- [Pipeline config](#pipeline-config-pipelineyml) — which models to load
+- [Censor config](#censor-config) — what to censor and how
+- [Results](#results)
+- [Building from source](#building-from-source)
+
+## Quick start
+
+```python
+import cv2
+import censor_core as cc
+
+config = cc.load_censor_config("examples/censor_config.yml")
+
+with cc.ImagePipeline.from_yaml("examples/pipeline.yml", max_workers=4) as pipeline:
+    job = pipeline.submit(cc.Job(image=cv2.imread("in.jpg"), config=config, output_path="out.jpg")).wait()
+    if not job.success:
+        print(job.error)
+
+# Videos (needs ffmpeg/ffprobe on PATH)
+with cc.VideoPipeline.from_yaml("examples/pipeline.yml") as video:
+    job = video.submit(cc.VideoJob("in.mp4", "out.mp4", config=config, censor_fps=15))
+```
+
+Two files drive everything:
+
+| File | Loaded | Contents |
+|---|---|---|
+| `pipeline.yml` | once, when the pipeline is created | the models and devices |
+| censor config | with every job | which labels to censor, styles, shapes |
+
+Models run on demand: a model only runs when the job's censor config uses one of its labels.
+
+## Pipeline config (pipeline.yml)
+
+See [`examples/pipeline.yml`](examples/pipeline.yml). Relative paths are relative to the file.
+`ImagePipeline(models=[...], landmarks={...}, device="cpu")` accepts the same structure as Python
+objects (relative paths are then relative to the working directory).
+
+```yaml
+device: cuda:0
+models:
+  - name: nudenet
+    path: models/640m.onnx
+    resize: rect
+    min_confidence: 0.05
+  - name: people
+    path: models/yolo/yolo26n-seg.onnx
+    classes: [person]
+    labels: {person: BODY}
+  - name: plates                 # cascade: runs on crops of cars
+    path: models/plates.onnx
+    run_on: [car]
+landmarks:
+  path: models/pfld.onnx
+  run_on: {FACE_FEMALE: EYES_FEMALE, FACE_MALE: EYES_MALE}
+```
+
+Supported models: YOLOv8/v11 and end-to-end YOLOv10/YOLO26 ONNX exports, detect or segment.
+Class names, input size and output layout are read from the model's metadata.
+
+**Top level**
+
+| Key | Default | |
+|---|---|---|
+| `device` | `cpu` | default device for every model: `cpu`, `cuda` or `cuda:N` |
+| `models` | required | list of models (below) |
+| `landmarks` | none | optional eye-landmark stage (below) |
+
+**Each model**
+
+| Key | Default | |
+|---|---|---|
+| `path` | required | the `.onnx` file |
+| `name` | file name | stage name in results and caches; must be unique |
+| `device` | top-level `device` | |
+| `classes` | all | keep only these classes, by name or id |
+| `labels` | | rename classes, e.g. `{person: BODY}` |
+| `label_prefix` | | prepended to every class name not in `labels` |
+| `min_confidence` | `0.25` | score floor; keep it at or below every `min_probability` |
+| `resize` | `letterbox` | `letterbox`, `stretch`, or `rect` (keep aspect ratio, pad to a multiple of 32; dynamic-input models only) |
+| `imgsz` | model metadata, else 640 | input size of dynamic-input models when run as a cascade or via `YoloModel.detect()`; whole-image runs use `Job.size` (default 640) |
+| `nms_iou` | `0.7` | NMS overlap threshold (YOLOv8/v11 layout) |
+| `agnostic_nms` | `false` | NMS across classes instead of per class |
+| `max_det` | `300` | maximum detections per image; `0` = no limit |
+| `mask_threshold` | `0.5` | segmentation mask threshold |
+| `names` | model metadata | class names, for models exported without them |
+| `layout` | `auto` | `auto`, `v8` or `end2end` |
+| `run_on` | | cascade: run on crops of these labels instead of the whole image |
+| `crop_padding` | `0.1` | cascade: grow each crop by this fraction (half on each side) |
+
+Every label must be unique across all models; a collision is an error. Use `labels` or
+`label_prefix` to rename.
+
+**landmarks**
+
+| Key | Default | |
+|---|---|---|
+| `path` | required | PFLD 68-point landmark model |
+| `run_on` | required | face label → eye label it produces |
+| `min_face_score` | `0.05` | faces below this score are skipped |
+| `device` | top-level `device` | |
+
+**Pipeline options** (Python): `max_workers` (CPU threads, default 4) and `mode`. In mode `'s'`
+models run one at a time, and a model only used by `clip_to` runs only when a detection needs
+clipping. In mode `'p'` independent models run in parallel.
+
+## Censor config
+
+See [`examples/censor_config.yml`](examples/censor_config.yml). Load it with
+`cc.load_censor_config(path)` (returns a dict you can modify) and pass it as `Job(config=...)`.
+Unknown or misspelled keys and labels print a warning with a suggestion.
+
+**Top level**
+
+| Key | Default | |
+|---|---|---|
+| `features_to_censor` | required | labels to censor |
+| `default_censor_config` | required | censor box (below) used for every label |
+| `feature_overrides` | | per-label censor box keys that replace the defaults |
+| `inverse_censor_style` | blur 31 | style for the area *outside* `inverse` boxes (`blur`, `pixel` or `bar`) |
+| `force_inverse_censor` | `false` | apply the inverse style even when no box is `inverse` |
+| `merge_overlapping_borders` | `false` | draw one border around overlapping shapes |
+| `enable_overlays` | `true` | draw text/sticker overlays |
+| `enable_watermark` | `false` | add a small "Censored using CensorTool" mark |
+| `stickers_dir` | `./data/stickers` | root folder for sticker overlays |
+| `merge_overlapping_censor_boxes` | `false` | accepted, but not implemented yet |
+
+**Censor box** (`default_censor_config` and each entry in `feature_overrides`)
+
+| Key | Default | |
+|---|---|---|
+| `censor_style` | required in the default | see styles below |
+| `min_probability` | `0.5` | minimum detection score to censor |
+| `shape` | `default` | `default` (outline if the detection has one, else its box), `mask` (outline; segmentation labels only), `ellipse`, `circle`, `rectangle` |
+| `clip_to` | | keep the shape inside these segmentation labels' outlines, e.g. `[BODY]` |
+| `width_area_safety`, `height_area_safety` | `0` | grow the shape by this fraction (half on each side) |
+| `time_safety` | `0` | video: seconds the censor stays up around its frame |
+| `inverse` | `false` | censor everything except this shape (with `inverse_censor_style`) |
+| `border` | | `{color: [r, g, b], thickness: N}` |
+| `overlay` | | `{type: text, values: [...], probability, color, thickness, font_scale, font}` or `{type: sticker, categories: [...], probability}` |
+
+A `clip_to` target uses its own `min_probability`, taken from `feature_overrides` even when the
+target is not censored itself.
+
+**Styles**
+
+| `type` | Keys |
+|---|---|
+| `blur` | `strength` (default 15) |
+| `pixel` | `factor` (default 10) |
+| `bar` | `color` `[r, g, b]` or `[r, g, b, a]` |
+| `debug` | `color`; draws the bounding rectangle with label and score |
+| `ai_remove` | `comfy_host`, `comfy_port`, `comfy_workflow` (inpainting through ComfyUI) |
+
+## Results
+
+`Job.result` is `None` until the job is done, then:
+
+```python
+{
+    "image": ndarray,            # censored BGR image
+    "output_path": str | None,
+    "detections": [              # every detection, in pipeline order
+        {"id": 0, "label": "FACE_MALE", "score": 0.81, "box": (x, y, w, h),
+         "polygons": [],         # outline parts (segmentation models, eyes), largest first
+         "model": "nudenet",     # stage that produced it
+         "parent": None},        # id of the detection it was found in (cascades, eyes)
+    ],
+    "cached_models": [],         # stages whose results came from the cache
+}
+```
+
+A `Job` without a config runs every model and returns the detections uncensored. With
+`cache_base_dir` set, results are cached per model; changing one model's settings only reruns that
+model.
+
+To run a single model directly, use `cc.YoloModel(path, classes=[...], min_confidence=...)` and its
+`detect(image)`; `names`, `labels`, `task`, `layout` and `input_size` describe the model.
 
 ## Building from source
 
@@ -63,5 +243,7 @@ pip install pytest
 pytest
 ```
 The tests need the models in `./models` (or `$CENSOR_CORE_MODELS`): `640m.onnx`, `pfld.onnx` and
-`yolo/yolo26n-seg.onnx`. Test images are taken from the `ultralytics` package
-(or `$CENSOR_CORE_TEST_IMAGES`). Regenerate the golden files with `pytest --update-goldens`.
+`yolo/yolo26n-seg.onnx`; `yolo/8-11/yolo11n-seg.onnx` is optional. Test images are taken from the
+`ultralytics` package (or `$CENSOR_CORE_TEST_IMAGES`); with `ultralytics` installed, YOLO decoding is
+also compared against Ultralytics' own predictions. Regenerate the golden files with
+`pytest --update-goldens` and review the diff.

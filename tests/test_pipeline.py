@@ -235,3 +235,16 @@ def test_example_pipeline_yml_loads(cc, pipeline_config) -> None:
     p = cc.ImagePipeline.from_yaml(str(example), max_workers=1)
     assert p.models == ["nudenet", "people", "landmarks"]
     assert p.labels == cc.ImagePipeline(**pipeline_config, max_workers=1).labels
+
+
+def test_example_censor_config_is_valid(cc, images_dir, capfd) -> None:
+    examples = Path(__file__).resolve().parent.parent / "examples"
+    config = cc.load_censor_config(str(examples / "censor_config.yml"))
+    with cc.ImagePipeline.from_yaml(str(examples / "pipeline.yml"), max_workers=1) as p:
+        job = p.submit(cc.Job(image=_image(images_dir), config=config, use_cache=False)).wait()
+    assert job.success, job.error
+    assert "WARNING" not in capfd.readouterr().err  # every key and label is known
+
+
+def test_version(cc) -> None:
+    assert cc.__version__.split(".")[0] == "2"

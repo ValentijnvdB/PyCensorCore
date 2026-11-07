@@ -1,0 +1,56 @@
+# What to censor and how:  Job(config=censor_core.load_censor_config("examples/censor_config.yml"))
+# Labels refer to the models in examples/pipeline.yml.
+
+# Labels to censor. A label no model produces is reported once and ignored.
+features_to_censor:
+  - FACE_FEMALE
+  - FACE_MALE
+  - EYES_FEMALE
+  - FEMALE_BREAST_EXPOSED
+  - FEMALE_GENITALIA_EXPOSED
+  - MALE_GENITALIA_EXPOSED
+  - BUTTOCKS_EXPOSED
+
+# Applied to every censored label unless feature_overrides says otherwise.
+default_censor_config:
+  censor_style: {type: blur, strength: 25}   # blur | pixel | bar | debug | ai_remove
+  min_probability: 0.4                      # minimum score to censor a detection
+  shape: default                            # default | mask | ellipse | circle | rectangle
+  width_area_safety: 0.1                    # grow the shape 10% in width (5% per side)
+  height_area_safety: 0.1
+  time_safety: 0.5                          # video: keep each censor up for 0.5 s around its frame
+
+# Per-label changes; keys not given here come from default_censor_config.
+feature_overrides:
+  FACE_FEMALE:
+    censor_style: {type: pixel, factor: 20}
+    shape: ellipse
+    clip_to: [BODY]                         # stay inside the person outline
+  FACE_MALE:
+    censor_style: {type: pixel, factor: 20}
+    shape: ellipse
+    clip_to: [BODY]
+  EYES_FEMALE:
+    censor_style: {type: bar, color: [0, 0, 0]}
+    height_area_safety: 0.2
+  FEMALE_BREAST_EXPOSED:
+    censor_style: {type: bar, color: [0, 0, 0]}
+    shape: ellipse
+    border: {color: [200, 0, 150], thickness: 4}
+    overlay:
+      type: text
+      values: ["censored"]
+      probability: 1.0
+      color: [255, 255, 255]
+      font_scale: 0.8
+  BODY:                                     # not censored here, but sets the
+    min_probability: 0.5                    # threshold of the clip_to outlines
+
+# Censor everything *except* the boxes marked inverse: true, with this style.
+inverse_censor_style: {type: blur, strength: 31}
+force_inverse_censor: false
+
+merge_overlapping_borders: true             # draw one border around overlapping shapes
+enable_overlays: true
+enable_watermark: false
+stickers_dir: ./data/stickers               # root folder for sticker overlays
