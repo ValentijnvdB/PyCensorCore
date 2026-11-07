@@ -56,11 +56,23 @@
 
 // ------------------------------------ ffmpeg command helpers ------------------------------------
 
+// Quote a path for /bin/sh: wrap in single quotes and escape embedded ones,
+// so spaces, quotes, `$` and backticks in file names are passed literally.
+static std::string shellQuote(const std::filesystem::path &path) {
+    std::string out = "'";
+    for (const char c : path.string()) {
+        if (c == '\'') out += "'\\''";
+        else            out += c;
+    }
+    out += "'";
+    return out;
+}
+
  bool fileHasAudio(const std::filesystem::path &video_path) {
     // Run ffprobe and check for an audio stream.
     const std::string cmd = "ffprobe -v error -select_streams a:0 -show_entries stream=codec_type "
-                            "-of default=noprint_wrappers=1:nokey=1 \"" +
-                            video_path.string() + "\" 2>/dev/null";
+                            "-of default=noprint_wrappers=1:nokey=1 " +
+                            shellQuote(video_path) + " 2>/dev/null";
     std::FILE *pipe = ::popen(cmd.c_str(), "r");
     if (!pipe) return false;
     char buf[16] = {};
@@ -69,8 +81,10 @@
     return read && std::string(buf).find("audio") != std::string::npos;
 }
 
-int runCommand(const std::string &cmd) {
-    return std::system(cmd.c_str());  // NOLINT(concurrency-mt-unsafe)
+static void runCommand(const std::string &cmd) {
+    const int status = std::system(cmd.c_str());  // NOLINT(concurrency-mt-unsafe)
+    if (status != 0)
+        throw std::runtime_error("ffmpeg failed (status " + std::to_string(status) + "): " + cmd);
 }
 
 // ------------------------------------------------------------------------
@@ -143,12 +157,28 @@ VideoJob VideoPipeline::submit(VideoJob job) const {
         return job;
     }
 
+    // ------------------------------------ Resolve avi_path ------------------------------------
+    const std::filesystem::path avi_path = job.avi_path.value_or(
+        job.output_path.parent_path() / (job.output_path.stem().string() + "_tmp.avi")
+    );
+
+    try {
+        submitImpl(job, avi_path);
+    } catch (const std::exception &e) {
+        job.success = false;
+        job.error   = e.what();
+    }
+
+    std::error_code ec;
+    std::filesystem::remove(avi_path, ec);  // never leave the temporary AVI behind
+    return job;
+}
+
+void VideoPipeline::submitImpl(VideoJob &job, const std::filesystem::path &avi_path) const {
     // ------------------------------------ Open capture ------------------------------------
     cv::VideoCapture cap(job.video_path.string());
-    if (!cap.isOpened()) {
-        job.error = "Failed to open video: " + job.video_path.string();
-        return job;
-    }
+    if (!cap.isOpened())
+        throw std::runtime_error("Failed to open video: " + job.video_path.string());
 
     const double video_fps  = cap.get(cv::CAP_PROP_FPS);
     const int    vid_w      = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_WIDTH));
@@ -156,11 +186,6 @@ VideoJob VideoPipeline::submit(VideoJob job) const {
 
     // Get frame count; fall back to OpenCV estimate if ffprobe fails.
     const int num_frames = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_COUNT));
-
-    // ------------------------------------ Resolve avi_path ------------------------------------
-    const std::filesystem::path avi_path = job.avi_path.value_or(
-        job.output_path.parent_path() / (job.output_path.stem().string() + "_tmp.avi")
-    );
 
     // ------------------------------------ Cache ------------------------------------
     VideoDetectionOutput existing_cache;
@@ -179,16 +204,13 @@ VideoJob VideoPipeline::submit(VideoJob job) const {
 
     if (job.early_exit) {
         job.success = true;
-        return job;
+        return;
     }
 
     // Filter
     for (auto &[fid, vfc]: frame_cache) {
-        if (!vfc.features.has_value()) {
-            job.success = false;
-            job.error = "Features did not have a value for frame " + std::to_string(fid);
-            return job;
-        }
+        if (!vfc.features.has_value())
+            throw std::runtime_error("Features did not have a value for frame " + std::to_string(fid));
         const auto features = filterFeatures(vfc.features.value(), job.config.features_to_censor);
         vfc.features = features;
         if (vfc.bodies.has_value()) {
@@ -210,12 +232,8 @@ VideoJob VideoPipeline::submit(VideoJob job) const {
         writeVideo(avi_path, job.video_path, job.output_path, has_audio);
     }
 
-    if (std::filesystem::exists(avi_path))
-        std::filesystem::remove(avi_path);
-
     job.result  = job.output_path;
     job.success = true;
-    return job;
 }
 
 // ------------------------------------------------------------------------
@@ -358,7 +376,7 @@ void VideoPipeline::applyCensor(
         " -r " + std::to_string(video_fps) +
         " -i -"
         " -an -c:v mpeg4 -qscale:v 1"
-        " \"" + avi_path.string() + "\"";
+        " " + shellQuote(avi_path);
 
     std::FILE *pipe = ::popen(cmd.c_str(), "w");
     if (!pipe) throw std::runtime_error("applyCensor: failed to open ffmpeg pipe");
@@ -426,7 +444,8 @@ void VideoPipeline::applyCensor(
         std::fwrite(frame.data, 1, vid_w * vid_h * 3, pipe);
     }
 
-    ::pclose(pipe);
+    if (const int status = ::pclose(pipe); status != 0)
+        throw std::runtime_error("ffmpeg failed (status " + std::to_string(status) + ") writing " + avi_path.string());
 }
 
 // ------------------------------------------------------------------------
@@ -443,19 +462,19 @@ void VideoPipeline::writeVideo(
     if (has_audio) {
         cmd =
             "ffmpeg -y -loglevel error -stats"
-            " -i \"" + avi_path.string() + "\""
-            " -i \"" + video_path.string() + "\""
+            " -i " + shellQuote(avi_path) +
+            " -i " + shellQuote(video_path) +
             " -c:a copy -c:v libx264 -crf 21 -preset veryfast"
             " -vf \"pad=ceil(iw/2)*2:ceil(ih/2)*2\""
             " -map 0:0 -map 1:a -shortest"
-            " \"" + output_path.string() + "\"";
+            " " + shellQuote(output_path);
     } else {
         cmd =
             "ffmpeg -y -loglevel error -stats"
-            " -i \"" + avi_path.string() + "\""
+            " -i " + shellQuote(avi_path) +
             " -c:v libx264 -crf 21 -preset veryfast"
             " -vf \"pad=ceil(iw/2)*2:ceil(ih/2)*2\""
-            " \"" + output_path.string() + "\"";
+            " " + shellQuote(output_path);
     }
     runCommand(cmd);
 }
@@ -473,18 +492,18 @@ void VideoPipeline::writeGif(
 
     std::string cmd1 =
         "ffmpeg -y -loglevel error"
-        " -i \"" + avi_path.string() + "\""
+        " -i " + shellQuote(avi_path) +
         " -vf \"fps=15,scale=480:-1:flags=lanczos,palettegen\""
-        " \"" + palette.string() + "\"";
+        " " + shellQuote(palette);
     runCommand(cmd1);
 
     std::string cmd2 =
         "ffmpeg -y -loglevel error"
-        " -i \"" + avi_path.string() + "\""
-        " -i \"" + palette.string() + "\""
+        " -i " + shellQuote(avi_path) +
+        " -i " + shellQuote(palette) +
         " -filter_complex \"fps=12,scale=480:-1:flags=lanczos[x];[x][1:v]paletteuse\""
         " -loop 0"
-        " \"" + output_path.string() + "\"";
+        " " + shellQuote(output_path);
     runCommand(cmd2);
 
     if (std::filesystem::exists(palette))

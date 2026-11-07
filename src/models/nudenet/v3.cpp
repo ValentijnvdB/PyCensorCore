@@ -1,5 +1,7 @@
 #include "v3.h"
 
+#include <algorithm>
+
 #include <iostream>
 #include <opencv2/dnn.hpp>
 
@@ -69,6 +71,7 @@ std::vector<Detection> nudenet_v3::postprocess(
 
     const int numAttributes = static_cast<int>(shape[1]);
     const int numAnchors    = static_cast<int>(shape[2]);
+    const int numClasses    = std::min(numAttributes - 4, static_cast<int>(V3_LABELS.size()));
 
     const float scaleX = static_cast<float>(originalSize.width)  / modelShape[3];
     const float scaleY = static_cast<float>(originalSize.height) / modelShape[2];
@@ -82,7 +85,7 @@ std::vector<Detection> nudenet_v3::postprocess(
         float maxScore = 0;
         int classIdx = -1;
 
-        for (int c = 0; c < 18; ++c) {
+        for (int c = 0; c < numClasses; ++c) {
             const float score = data[(4 + c) * numAnchors + i];
             if (score > maxScore) {
                 maxScore = score;

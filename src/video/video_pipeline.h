@@ -60,6 +60,9 @@ public:
 private:
     int _max_concurrent_jobs;
 
+    /** Body of submit(); throws on failure. submit() catches and cleans up. */
+    void submitImpl(VideoJob &job, const std::filesystem::path &avi_path) const;
+
     // Detection pass --------------------------------
     VideoDetectionOutput runDetection(
         const VideoJob              &job,

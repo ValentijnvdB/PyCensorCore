@@ -12,17 +12,29 @@ N_FRAMES = 30
 FPS = 15
 
 
-@pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None, reason="ffmpeg not installed")
-def test_video_roundtrip(cc, pipelines, images_dir, tmp_path) -> None:
+needs_ffmpeg = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None, reason="ffmpeg not installed"
+)
+
+
+def _make_clip(images_dir, path) -> None:
     frame = cv2.imread(str(images_dir / "zidane.jpg"))
     h, w = frame.shape[:2]
-    src = tmp_path / "in.mp4"
-    writer = cv2.VideoWriter(str(src), cv2.VideoWriter_fourcc(*"mp4v"), FPS, (w, h))
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), FPS, (w, h))
     for _ in range(N_FRAMES):
         writer.write(frame)
     writer.release()
 
-    out = tmp_path / "out.mp4"
+
+@needs_ffmpeg
+def test_video_roundtrip(cc, pipelines, images_dir, tmp_path) -> None:
+    # Shell metacharacters in the file names must be passed to ffmpeg literally.
+    weird = tmp_path / "it's a $HOME `x` dir"
+    weird.mkdir()
+    src = weird / "in put.mp4"
+    _make_clip(images_dir, src)
+
+    out = weird / "out put.mp4"
     _, config = SCENARIOS["faces_bar"]
     vp = cc.VideoPipeline(pipelines["s"])
     job = vp.submit(cc.VideoJob(str(src), str(out), config=config, censor_fps=FPS, use_cache=False))
@@ -33,3 +45,18 @@ def test_video_roundtrip(cc, pipelines, images_dir, tmp_path) -> None:
     count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     cap.release()
     assert abs(count - N_FRAMES) <= 1, count
+
+
+@needs_ffmpeg
+def test_video_ffmpeg_failure_is_reported(cc, pipelines, images_dir, tmp_path) -> None:
+    src = tmp_path / "in.mp4"
+    _make_clip(images_dir, src)
+    out = tmp_path / "missing_dir" / "out.mp4"  # ffmpeg cannot write here
+
+    _, config = SCENARIOS["faces_bar"]
+    vp = cc.VideoPipeline(pipelines["s"])
+    job = vp.submit(cc.VideoJob(str(src), str(out), config=config, censor_fps=FPS, use_cache=False))
+
+    assert not job.success
+    assert "ffmpeg failed" in (job.error or "")
+    assert not any(p.suffix == ".avi" for p in tmp_path.rglob("*")), "temporary AVI left behind"
