@@ -169,18 +169,17 @@ static bool isStickerFile(const fs::path& path) {
 }
 
 /**
- * The sticker files of a stickers folder: all images in the categories (subdirs) plus the individual sticker files,
- * without duplicates. With neither categories nor individual stickers, every sticker in the folder.
- * Missing files and non-images in stickers are skipped.
+ * The sticker files of a stickers folder + the entries of an overlay's stickers list, without duplicates.
+ * An entry is a folder (all images in it, subfolders included) or a single image. No entries: every sticker in
+ * the folder. Entries that do not exist or are not an image are skipped.
  */
-static std::vector<fs::path> scanStickers(const fs::path& base_path, const std::vector<std::string>& subdirs,
-                                          const std::vector<std::string>& stickers) {
+static std::vector<fs::path> scanStickers(const fs::path& base_path, const std::vector<std::string>& entries) {
     std::vector<fs::path> targets;
-    if (subdirs.empty() && stickers.empty()) {
+    if (entries.empty()) {
         targets.push_back(base_path);
     } else {
-        for (const auto& s : subdirs)
-            targets.emplace_back(base_path / s);
+        for (const auto& e : entries)
+            targets.emplace_back(base_path / e);
     }
 
     std::vector<fs::path> files;
@@ -194,46 +193,40 @@ static std::vector<fs::path> scanStickers(const fs::path& base_path, const std::
 
     for (const auto& target : targets) {
         std::error_code ec;
-        if (!fs::is_directory(target, ec)) continue;
-
-        std::vector<fs::path> found;
-        for (auto it = fs::recursive_directory_iterator(target, fs::directory_options::skip_permission_denied, ec);
-             it != fs::recursive_directory_iterator();
-             it.increment(ec))
-        {
-            if (ec) { ec.clear(); continue; }  // skip bad entries
-            if (isStickerFile(it->path()))
-                found.push_back(it->path());
+        if (fs::is_directory(target, ec)) {
+            std::vector<fs::path> found;
+            for (auto it = fs::recursive_directory_iterator(target, fs::directory_options::skip_permission_denied, ec);
+                 it != fs::recursive_directory_iterator();
+                 it.increment(ec))
+            {
+                if (ec) { ec.clear(); continue; }  // skip bad entries
+                if (isStickerFile(it->path()))
+                    found.push_back(it->path());
+            }
+            std::sort(found.begin(), found.end());
+            for (const auto& p : found) add(p);
+        } else if (isStickerFile(target)) {
+            add(target);
         }
-        std::sort(found.begin(), found.end());
-        for (const auto& p : found) add(p);
-    }
-    for (const auto& s : stickers) {
-        const fs::path p = base_path / s;
-        if (isStickerFile(p)) add(p);
     }
     return files;
 }
 
 /**
- * The sticker files of a stickers folder + categories + individual stickers. Scanning the folder for
+ * The sticker files of a stickers folder + stickers list. Scanning the folder for
  * every box on every frame is slow on live streams and videos, so the list is
  * kept for a few seconds; stickers added while running are picked up after that.
  */
 static std::shared_ptr<const std::vector<fs::path>> stickerFiles(const fs::path& base_path,
-                                                                 const std::vector<std::string>& subdirs,
-                                                                 const std::vector<std::string>& stickers) {
+                                                                 const std::vector<std::string>& entries) {
     using Clock = std::chrono::steady_clock;
     constexpr auto MAX_AGE = std::chrono::seconds(5);
     struct Entry { Clock::time_point scanned; std::shared_ptr<const std::vector<fs::path>> files; };
     static std::mutex mutex;
     static std::map<std::string, Entry> cache;
 
-    // '\0' separates the entries, '\1' separates the categories from the stickers
     std::string key = base_path.string();
-    for (const auto& s : subdirs) key += '\0' + s;
-    key += '\1';
-    for (const auto& s : stickers) key += '\0' + s;
+    for (const auto& e : entries) key += '\0' + e;
 
     {
         std::lock_guard lock(mutex);
@@ -241,7 +234,7 @@ static std::shared_ptr<const std::vector<fs::path>> stickerFiles(const fs::path&
             return it->second.files;
     }
 
-    auto files = std::make_shared<const std::vector<fs::path>>(scanStickers(base_path, subdirs, stickers));
+    auto files = std::make_shared<const std::vector<fs::path>>(scanStickers(base_path, entries));
 
     std::lock_guard lock(mutex);
     cache[key] = Entry{Clock::now(), files};
@@ -249,16 +242,13 @@ static std::shared_ptr<const std::vector<fs::path>> stickerFiles(const fs::path&
 }
 
 /**
- * Pick a random sticker from the categories and individual stickers of the stickers directory.
+ * Pick a random sticker from the stickers directory.
  * @param base_path The stickers root folder.
- * @param subdirs Categories (subdirectories) to search within.
- * @param stickers Individual sticker files, relative to base_path.
- * With neither categories nor stickers, every sticker in base_path is a candidate.
+ * @param entries Folders and/or single images, relative to base_path; empty: every sticker in base_path.
  * @return Absolute path of the picked file, or "" if none was found.
  */
-static std::string pickSticker(const fs::path& base_path, const std::vector<std::string>& subdirs,
-                               const std::vector<std::string>& stickers) {
-    const auto files = stickerFiles(base_path, subdirs, stickers);
+static std::string pickSticker(const fs::path& base_path, const std::vector<std::string>& entries) {
+    const auto files = stickerFiles(base_path, entries);
     if (files->empty()) return "";
 
     static thread_local std::mt19937 rng{ std::random_device{}() };
@@ -283,7 +273,7 @@ static std::string generateOverlay(const Overlay& overlayConfig, const CensorCon
             return ov.values[dist(rng)];
 
         } else if constexpr (std::is_same_v<T, OvSticker>) {
-            return pickSticker(config.stickers_dir, ov.categories, ov.stickers);
+            return pickSticker(config.stickers_dir, ov.stickers);
         }
 
         return "";

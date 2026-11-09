@@ -140,12 +140,19 @@ static std::optional<Overlay> parseOverlay(const json& j, const std::string& whe
         warnUnknownKeys(j, {"type", "probability", "categories", "stickers"}, where);
         OvSticker ov;
         ov.probability = j.value("probability", 1.0f);
-        if (j.contains("categories") && j["categories"].is_array())
-            for (const auto& c : j["categories"])
-                ov.categories.push_back(c.get<std::string>());
+        std::vector<std::string> entries;
         if (j.contains("stickers") && j["stickers"].is_array())
             for (const auto& s : j["stickers"])
-                ov.stickers.push_back(s.get<std::string>());
+                entries.push_back(s.get<std::string>());
+        if (j.contains("categories") && !j["categories"].is_null()) {
+            logWarning(where + ": overlay 'categories' is deprecated, put the folders in 'stickers' instead.");
+            if (j["categories"].is_array())
+                for (const auto& c : j["categories"])
+                    entries.push_back(c.get<std::string>());
+        }
+        for (auto& e : entries)  // without duplicates, keeping the order
+            if (std::find(ov.stickers.begin(), ov.stickers.end(), e) == ov.stickers.end())
+                ov.stickers.push_back(std::move(e));
         return ov;
     }
 

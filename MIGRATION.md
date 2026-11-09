@@ -138,7 +138,7 @@ video = cc.VideoPipeline(pipeline)                                  # or wraps a
 
 The structure (`features_to_censor`, `default_censor_config`,
 `feature_overrides`, styles, overlays, borders, safety margins, inverse,
-merging) is unchanged. Only the body-segmentation keys changed:
+merging) is unchanged. Only the body-segmentation keys and the sticker overlay changed:
 
 | 1.x | 2.0 |
 |---|---|
@@ -149,6 +149,7 @@ merging) is unchanged. Only the body-segmentation keys changed:
 | `body_seg_override` | delete it (models run when the config needs them) |
 | `merge_overlapping_censor_boxes` | delete it (it never did anything in censor_core) |
 | — | `shape: mask` uses the segmentation outline (segmentation labels only) |
+| overlay `categories: [plants]` | `stickers: [plants]` (folders and/or single images; `categories` still works but warns) |
 
 Removed keys print a warning that says what replaces them. Misspelled keys and
 labels warn with a suggestion (`'min_prob' ... did you mean 'min_probability'`).

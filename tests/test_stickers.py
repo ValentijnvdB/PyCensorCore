@@ -1,4 +1,4 @@
-"""Sticker overlays: categories (sub-folders of stickers_dir) and individual sticker files share one pool."""
+"""Sticker overlays: `stickers` lists folders and/or single images of stickers_dir, which form one pool."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -35,47 +35,51 @@ def _colors(pipeline, cc, image, stickers_dir: Path, overlay: dict) -> set[tuple
     return {c for c in (RED, BLUE, GREEN) if (np.abs(pixels.astype(int) - c).max(axis=1) <= 2).any()}
 
 
+def _seen(pipeline, cc, image, stickers_dir: Path, overlay: dict, expected: set, tries: int = 40) -> set:
+    """All colors seen over several runs (stops early once `expected` is reached)."""
+    seen: set = set()
+    for _ in range(tries):
+        seen |= _colors(pipeline, cc, image, stickers_dir, overlay)
+        if seen == expected:
+            break
+    return seen
+
+
 @pytest.fixture
 def zidane(images_dir):
     return cv2.imread(str(images_dir / "zidane.jpg"))
 
 
-def test_individual_sticker_only(cc, pipelines, zidane, stickers_dir) -> None:
-    assert _colors(pipelines["s"], cc, zidane, stickers_dir, {"stickers": ["blue.png"]}) == {BLUE}
+@pytest.mark.parametrize(("entry", "color"), [("blue.png", BLUE), ("other/green.JPG", GREEN), ("plants", RED)])
+def test_single_entry(cc, pipelines, zidane, stickers_dir, entry, color) -> None:
+    assert _colors(pipelines["s"], cc, zidane, stickers_dir, {"stickers": [entry]}) == {color}
 
 
-def test_individual_sticker_in_a_subfolder(cc, pipelines, zidane, stickers_dir) -> None:
-    assert _colors(pipelines["s"], cc, zidane, stickers_dir, {"stickers": ["other/green.JPG"]}) == {GREEN}
+def test_folders_and_images_share_one_pool(cc, pipelines, zidane, stickers_dir) -> None:
+    overlay = {"stickers": ["plants", "blue.png"]}
+    assert _seen(pipelines["s"], cc, zidane, stickers_dir, overlay, {RED, BLUE}) == {RED, BLUE}
 
 
-def test_categories_and_stickers_share_one_pool(cc, pipelines, zidane, stickers_dir) -> None:
-    seen: set = set()
-    for _ in range(30):
-        seen |= _colors(pipelines["s"], cc, zidane, stickers_dir, {"categories": ["plants"], "stickers": ["blue.png"]})
-        if seen == {RED, BLUE}:
-            break
-    assert seen == {RED, BLUE}
+def test_image_inside_a_listed_folder_is_counted_once(cc, pipelines, zidane, stickers_dir) -> None:
+    assert _colors(pipelines["s"], cc, zidane, stickers_dir, {"stickers": ["plants", "plants/red.png"]}) == {RED}
 
 
-def test_duplicate_of_a_category_sticker_is_counted_once(cc, pipelines, zidane, stickers_dir) -> None:
-    overlay = {"categories": ["plants"], "stickers": ["plants/red.png"]}
-    assert _colors(pipelines["s"], cc, zidane, stickers_dir, overlay) == {RED}
+def test_missing_and_non_image_entries_are_skipped(cc, pipelines, zidane, stickers_dir) -> None:
+    assert _colors(pipelines["s"], cc, zidane, stickers_dir, {"stickers": ["missing.png", "notes.txt", "nope"]}) == set()
 
 
-def test_missing_and_non_image_stickers_are_skipped(cc, pipelines, zidane, stickers_dir) -> None:
-    overlay = {"stickers": ["missing.png", "notes.txt", "plants"]}
-    assert _colors(pipelines["s"], cc, zidane, stickers_dir, overlay) == set()
+def test_without_entries_every_sticker_is_used(cc, pipelines, zidane, stickers_dir) -> None:
+    every = {RED, BLUE, GREEN}
+    assert _seen(pipelines["s"], cc, zidane, stickers_dir, {}, every) == every
 
 
-def test_without_categories_or_stickers_every_sticker_is_used(cc, pipelines, zidane, stickers_dir) -> None:
-    seen: set = set()
-    for _ in range(40):
-        seen |= _colors(pipelines["s"], cc, zidane, stickers_dir, {})
-        if seen == {RED, BLUE, GREEN}:
-            break
-    assert seen == {RED, BLUE, GREEN}
+def test_deprecated_categories_are_added_to_stickers(cc, pipelines, zidane, stickers_dir, capfd) -> None:
+    overlay = {"stickers": ["blue.png"], "categories": ["plants"]}
+    assert _seen(pipelines["s"], cc, zidane, stickers_dir, overlay, {RED, BLUE}) == {RED, BLUE}
+    assert "overlay 'categories' is deprecated" in capfd.readouterr().err
 
 
-def test_stickers_key_does_not_warn(cc, stickers_dir, capfd) -> None:
+def test_stickers_key_does_not_warn(cc, capfd) -> None:
     cc.Job(config=_cfg(["FACE_MALE"], {"FACE_MALE": {"overlay": {"type": "sticker", "stickers": ["blue.png"]}}}))
-    assert "Unknown key" not in capfd.readouterr().err
+    err = capfd.readouterr().err
+    assert "Unknown key" not in err and "deprecated" not in err
