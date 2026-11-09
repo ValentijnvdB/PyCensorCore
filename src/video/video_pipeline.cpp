@@ -1,6 +1,8 @@
 #include "video_pipeline.h"
 
+#include <algorithm>
 #include <cassert>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <future>
@@ -84,6 +86,32 @@ static void runCommand(const std::string &cmd) {
     const int status = std::system(cmd.c_str());  // NOLINT(concurrency-mt-unsafe)
     if (status != 0)
         throw std::runtime_error("ffmpeg failed (status " + std::to_string(status) + "): " + cmd);
+}
+
+// Lowercase extension including the dot (".mp4"); user-supplied names may be ".MP4".
+static std::string lowerExtension(const std::filesystem::path &path) {
+    std::string ext = path.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext;
+}
+
+// ffmpeg video codec arguments per output container. WebM can't hold H.264, so it gets VP9.
+static std::string videoCodecArgs(const std::string &container) {
+    if (container == ".webm")
+        return "-c:v libvpx-vp9 -crf 32 -b:v 0 -deadline good -cpu-used 4 -row-mt 1";
+    return "-c:v libx264 -crf 21 -preset veryfast";
+}
+
+// Copy the audio when the container stays the same (or is mkv, which takes any codec, or an
+// unknown one); otherwise re-encode to a codec the output container supports.
+static std::string audioCodec(const std::string &output_container, const std::string &input_container) {
+    static const std::unordered_map<std::string, std::string> codecs = {
+        {".mp4", "aac"}, {".m4v", "aac"}, {".mov", "aac"}, {".webm", "libopus"}, {".avi", "libmp3lame"},
+    };
+    const auto it = codecs.find(output_container);
+    if (output_container == input_container || it == codecs.end()) return "copy";
+    return it->second;
 }
 
 // ------------------------------------------------------------------------
@@ -215,8 +243,8 @@ void VideoPipeline::submitImpl(VideoJob &job, const std::filesystem::path &avi_p
     applyCensor(job, cap, avi_path, cache, fingerprints, num_frames, vid_w, vid_h, video_fps);
 
     // ------------------------------------ Re-encode ------------------------------------
-    const std::string ext = job.output_path.extension().string();
-    if (ext == ".gif") {
+    // The output is encoded from the censored AVI, so a .gif works whatever the input format.
+    if (lowerExtension(job.output_path) == ".gif") {
         writeGif(avi_path, job.output_path);
     } else {
         const bool has_audio = fileHasAudio(job.video_path);
@@ -434,24 +462,18 @@ void VideoPipeline::writeVideo(
         const std::filesystem::path &output_path,
         bool has_audio)
 {
-    std::string cmd;
-    if (has_audio) {
-        cmd =
-            "ffmpeg -y -loglevel error -stats"
-            " -i " + shellQuote(avi_path) +
-            " -i " + shellQuote(video_path) +
-            " -c:a copy -c:v libx264 -crf 21 -preset veryfast"
-            " -vf \"pad=ceil(iw/2)*2:ceil(ih/2)*2\""
-            " -map 0:0 -map 1:a -shortest"
-            " " + shellQuote(output_path);
-    } else {
-        cmd =
-            "ffmpeg -y -loglevel error -stats"
-            " -i " + shellQuote(avi_path) +
-            " -c:v libx264 -crf 21 -preset veryfast"
-            " -vf \"pad=ceil(iw/2)*2:ceil(ih/2)*2\""
-            " " + shellQuote(output_path);
-    }
+    const std::string container = lowerExtension(output_path);
+    std::string cmd =
+        "ffmpeg -y -loglevel error -stats"
+        " -i " + shellQuote(avi_path);
+    if (has_audio)
+        cmd += " -i " + shellQuote(video_path) +
+               " -c:a " + audioCodec(container, lowerExtension(video_path));
+    cmd += " " + videoCodecArgs(container) +
+           " -vf \"pad=ceil(iw/2)*2:ceil(ih/2)*2\"";
+    if (has_audio)
+        cmd += " -map 0:0 -map 1:a -shortest";
+    cmd += " " + shellQuote(output_path);
     runCommand(cmd);
 }
 
