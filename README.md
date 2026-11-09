@@ -147,7 +147,7 @@ Unknown or misspelled keys and labels print a warning with a suggestion.
 | `time_safety` | `0` | video: seconds the censor stays up around its frame |
 | `inverse` | `false` | censor everything except this shape (with `inverse_censor_style`) |
 | `border` | | `{color: [r, g, b], thickness: N}` |
-| `overlay` | | `{type: text, values: [...], probability, color, thickness, font_scale, font}` or `{type: sticker, categories: [...], probability}` |
+| `overlay` | | `{type: text, values: [...], probability, color, thickness, font_scale, font}` or `{type: sticker, categories: [...], stickers: [...], probability}` |
 
 A `clip_to` target uses its own `min_probability`, taken from `feature_overrides` even when the
 target is not censored itself.

@@ -137,12 +137,15 @@ static std::optional<Overlay> parseOverlay(const json& j, const std::string& whe
     }
 
     if (type == "sticker") {
-        warnUnknownKeys(j, {"type", "probability", "categories"}, where);
+        warnUnknownKeys(j, {"type", "probability", "categories", "stickers"}, where);
         OvSticker ov;
         ov.probability = j.value("probability", 1.0f);
         if (j.contains("categories") && j["categories"].is_array())
             for (const auto& c : j["categories"])
                 ov.categories.push_back(c.get<std::string>());
+        if (j.contains("stickers") && j["stickers"].is_array())
+            for (const auto& s : j["stickers"])
+                ov.stickers.push_back(s.get<std::string>());
         return ov;
     }
 

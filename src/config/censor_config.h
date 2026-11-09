@@ -46,6 +46,7 @@ struct OvText {
 struct OvSticker {
     float                    probability;
     std::vector<std::string> categories;
+    std::vector<std::string> stickers;  // individual sticker files, relative to stickers_dir
 };
 
 using Overlay = std::variant<OvText, OvSticker>;
