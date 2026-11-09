@@ -12,6 +12,11 @@ using json = nlohmann::json;
 
 static void logWarning(const std::string& msg) { logConfigWarning(msg); }
 
+// Defaults for settings a censor config leaves out (the same as the python backend's).
+static constexpr int   DEFAULT_BLUR_STRENGTH = 31;   // also the fallback style for a missing or unknown type, and the inverse censor style
+static constexpr int   DEFAULT_PIXEL_FACTOR  = 20;
+static constexpr float DEFAULT_AREA_SAFETY   = 0.1f; // width_area_safety and height_area_safety
+
 // -------------------------------------- Known keys --------------------------------------
 // A misspelled key (e.g. `min_prob` for `min_probability`) used to be ignored
 // silently, leaving the default in effect. Warn and suggest the likely key.
@@ -73,8 +78,8 @@ static Shape parseShape(const std::string &s) {
 
 static CensorStyle parseCensorStyle(const json& j, const std::string& where) {
     if (!j.contains("type")) {
-        logWarning("Missing censor_style type, defaulting to blur(15).");
-        return CsBlur{15};
+        logWarning("Missing censor_style type, defaulting to blur(" + std::to_string(DEFAULT_BLUR_STRENGTH) + ").");
+        return CsBlur{DEFAULT_BLUR_STRENGTH};
     }
 
     const auto type = j["type"].get<std::string>();
@@ -86,10 +91,10 @@ static CensorStyle parseCensorStyle(const json& j, const std::string& where) {
     if (type == "ai_remove") warnUnknownKeys(j, {"type", "comfy_host", "comfy_port", "comfy_workflow"}, here);
 
     if (type == "blur")
-        return CsBlur{ j.value("strength", 15) };
+        return CsBlur{ j.value("strength", DEFAULT_BLUR_STRENGTH) };
 
     if (type == "pixel")
-        return CsPixel{ j.value("factor", 10) };
+        return CsPixel{ j.value("factor", DEFAULT_PIXEL_FACTOR) };
 
     if (type == "bar")
         return CsBar{ parseColor(j.value("color", json::array())) };
@@ -107,8 +112,8 @@ static CensorStyle parseCensorStyle(const json& j, const std::string& where) {
     if (type == "debug")
         return CsDebug{ parseColor(j.value("color", json::array())) };
 
-    logWarning("Unknown censor_style type '" + type + "', defaulting to blur(15).");
-    return CsBlur{15};
+    logWarning("Unknown censor_style type '" + type + "', defaulting to blur(" + std::to_string(DEFAULT_BLUR_STRENGTH) + ").");
+    return CsBlur{DEFAULT_BLUR_STRENGTH};
 }
 
 static std::optional<Overlay> parseOverlay(const json& j, const std::string& where) {
@@ -178,8 +183,8 @@ static CensorBox parseCensorBox(const json& j, const std::string& where) {
         .overlay             = j.contains("overlay") ? parseOverlay(j["overlay"], where + ".overlay") : std::nullopt,
         .shape               = parseShape(j.value("shape", "DEFAULT")),
         .border              = j.contains("border")  ? parseBorder(j["border"], where + ".border")   : std::nullopt,
-        .width_area_safety   = j.value("width_area_safety",  0.0f),
-        .height_area_safety  = j.value("height_area_safety", 0.0f),
+        .width_area_safety   = j.value("width_area_safety",  DEFAULT_AREA_SAFETY),
+        .height_area_safety  = j.value("height_area_safety", DEFAULT_AREA_SAFETY),
         .time_safety         = j.value("time_safety",        0.0f),
         .min_probability     = j.value("min_probability",    0.5f),
         .inverse             = j.value("inverse",            false),
@@ -223,15 +228,15 @@ CensorConfig censorConfigFromJson(const json& root) {
             featuresToCensor[name] = defaultBox;
     }
 
-    std::variant<CsBlur, CsPixel, CsBar> inverseCensorStyle = CsBlur{31};
+    std::variant<CsBlur, CsPixel, CsBar> inverseCensorStyle = CsBlur{DEFAULT_BLUR_STRENGTH};
     if (root.contains("inverse_censor_style")) {
         CensorStyle parsed = parseCensorStyle(root["inverse_censor_style"], "inverse_censor_style");
         if      (std::holds_alternative<CsBlur> (parsed)) inverseCensorStyle = std::get<CsBlur> (parsed);
         else if (std::holds_alternative<CsPixel>(parsed)) inverseCensorStyle = std::get<CsPixel>(parsed);
         else if (std::holds_alternative<CsBar>  (parsed)) inverseCensorStyle = std::get<CsBar>  (parsed);
-        else logWarning("inverse_censor_style must be blur, pixel, or bar. Defaulting to blur.");
+        else logWarning("inverse_censor_style must be blur, pixel, or bar. Defaulting to blur(" + std::to_string(DEFAULT_BLUR_STRENGTH) + ").");
     } else {
-        logWarning("Missing key 'inverse_censor_style', defaulting to blur(31).");
+        logWarning("Missing key 'inverse_censor_style', defaulting to blur(" + std::to_string(DEFAULT_BLUR_STRENGTH) + ").");
     }
 
     // Score threshold for each clip_to target: its own min_probability when it is

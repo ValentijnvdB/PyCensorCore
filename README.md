@@ -143,7 +143,7 @@ Unknown or misspelled keys and labels print a warning with a suggestion.
 | `min_probability` | `0.5` | minimum detection score to censor |
 | `shape` | `default` | `default` (outline if the detection has one, else its box), `mask` (outline; segmentation labels only), `ellipse`, `circle`, `rectangle` |
 | `clip_to` | | keep the shape inside these segmentation labels' outlines, e.g. `[BODY]` |
-| `width_area_safety`, `height_area_safety` | `0` | grow the shape by this fraction (half on each side) |
+| `width_area_safety`, `height_area_safety` | `0.1` | grow the shape by this fraction (half on each side) |
 | `time_safety` | `0` | video: seconds the censor stays up around its frame |
 | `inverse` | `false` | censor everything except this shape (with `inverse_censor_style`) |
 | `border` | | `{color: [r, g, b], thickness: N}` |
@@ -156,8 +156,8 @@ target is not censored itself.
 
 | `type` | Keys |
 |---|---|
-| `blur` | `strength` (default 15) |
-| `pixel` | `factor` (default 10) |
+| `blur` | `strength` (default 31) |
+| `pixel` | `factor` (default 20) |
 | `bar` | `color` `[r, g, b]` or `[r, g, b, a]` |
 | `debug` | `color`; draws the bounding rectangle with label and score |
 | `ai_remove` | `comfy_host`, `comfy_port`, `comfy_workflow` (inpainting through ComfyUI) |
