@@ -272,3 +272,15 @@ def test_example_censor_config_is_valid(cc, images_dir, capfd) -> None:
 
 def test_version(cc) -> None:
     assert cc.__version__.split(".")[0] == "2"
+
+
+def test_graph_stage_polygons(pipelines) -> None:
+    pipeline = pipelines["s"]
+    graph = pipeline.graph
+    assert graph.stage("nudenet").polygons is False      # detect model
+    assert graph.stage("people").polygons is True        # segmentation model
+    assert graph.stage("landmarks").polygons is True
+    for label, model in pipeline.labels.items():
+        assert isinstance(graph.stage(model).polygons, bool), label
+    with pytest.raises(KeyError):
+        graph.stage("no-such-model")

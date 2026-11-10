@@ -170,17 +170,23 @@ VideoPipeline::~VideoPipeline() {
 //  submit()  — main entry point, runs synchronously
 // ------------------------------------------------------------------------
 
-VideoJob VideoPipeline::submit(VideoJob job) const {
+void VideoPipeline::submit(VideoJob &job) const {
+    // phase ends at Done in every exit path (also after an error or a cancel).
+    struct DoneGuard {
+        VideoJob &job;
+        ~DoneGuard() { job.phase.store(VideoPhase::Done); }
+    } done_guard{job};
+
     // ------------------------------------ Pre-condition checks ------------------------------------
     if (!std::filesystem::is_regular_file(job.video_path)) {
         job.error = "Video file not found: " + job.video_path.string();
-        return job;
+        return;
     }
 
     if (job.skip_existing && std::filesystem::exists(job.output_path)) {
         job.skipped = true;
         job.success = true;
-        return job;
+        return;
     }
 
     // ------------------------------------ Resolve avi_path ------------------------------------
@@ -189,7 +195,11 @@ VideoJob VideoPipeline::submit(VideoJob job) const {
     );
 
     try {
+        job.checkCancelled();  // a job cancelled beforehand does no work at all
         submitImpl(job, avi_path);
+    } catch (const VideoCancelled &) {
+        job.success = false;
+        job.error   = "cancelled";
     } catch (const std::exception &e) {
         job.success = false;
         job.error   = e.what();
@@ -197,7 +207,6 @@ VideoJob VideoPipeline::submit(VideoJob job) const {
 
     std::error_code ec;
     std::filesystem::remove(avi_path, ec);  // never leave the temporary AVI behind
-    return job;
 }
 
 void VideoPipeline::submitImpl(VideoJob &job, const std::filesystem::path &avi_path) const {
@@ -243,6 +252,8 @@ void VideoPipeline::submitImpl(VideoJob &job, const std::filesystem::path &avi_p
     applyCensor(job, cap, avi_path, cache, fingerprints, num_frames, vid_w, vid_h, video_fps);
 
     // ------------------------------------ Re-encode ------------------------------------
+    job.checkCancelled();
+    job.startPhase(VideoPhase::Encoding);
     // The output is encoded from the censored AVI, so a .gif works whatever the input format.
     if (lowerExtension(job.output_path) == ".gif") {
         writeGif(avi_path, job.output_path);
@@ -260,7 +271,7 @@ void VideoPipeline::submitImpl(VideoJob &job, const std::filesystem::path &avi_p
 // ------------------------------------------------------------------------
 
 void VideoPipeline::runDetection(
-        const VideoJob                           &job,
+        VideoJob                                 &job,
         cv::VideoCapture                         &cap,
         const double                              video_fps,
         const int                                 num_frames,
@@ -286,6 +297,7 @@ void VideoPipeline::runDetection(
             needed.push_back(fid);
     }
 
+    job.startPhase(VideoPhase::Detecting, static_cast<int64_t>(needed.size()));
     if (needed.empty()) return;
 
     // ------------------------------------ Submit frames to ImagePipeline ------------------------------------
@@ -300,7 +312,16 @@ void VideoPipeline::runDetection(
 
     // In-flight futures, keyed by frame number.
     std::unordered_map<unsigned int, std::future<std::shared_ptr<Job>>> futures;
+    std::unordered_map<unsigned int, std::shared_ptr<Job>> frame_jobs;  // the same frames, to cancel them
     futures.reserve(_max_concurrent_jobs);
+    frame_jobs.reserve(_max_concurrent_jobs);
+
+    // Cancel the frames still in flight and wait for them to finish, then stop.
+    auto stop_cancelled = [&]() {
+        for (auto& [_, j] : frame_jobs) j->cancelled.store(true);
+        for (auto& [_, f] : futures) if (f.valid()) f.wait();
+        throw VideoCancelled();
+    };
 
     size_t needed_ptr     = 0;   // next index into `needed` to submit
     unsigned int read_frame = 0; // frame counter as we read sequentially
@@ -324,6 +345,7 @@ void VideoPipeline::runDetection(
                     j->useCache    = false;
                     j->config       = job.config;
 
+                    frame_jobs[target] = j;
                     futures[target] = _pipeline->submit(j);
                 }
                 ++read_frame;
@@ -342,14 +364,17 @@ void VideoPipeline::runDetection(
 
     size_t remaining = needed.size();
     while (remaining > 0) {
+        if (job.cancelled.load()) stop_cancelled();
         // Poll for any completed future.
         for (auto it = futures.begin(); it != futures.end(); ) {
+            if (job.cancelled.load()) stop_cancelled();
             auto &fut = it->second;
             if (fut.wait_for(std::chrono::milliseconds(1)) == std::future_status::ready) {
                 auto completed = fut.get();
                 auto fid = static_cast<unsigned int>(std::stoul(completed->job_id));
 
                 if (!completed->success || !completed->result.has_value()) {
+                    if (job.cancelled.load()) stop_cancelled();
                     // Stop reading new frames; let in-flight ones finish before throwing.
                     for (auto& [_, f] : futures) if (f.valid()) f.wait();
                     throw std::runtime_error("detection failed on frame " + std::to_string(fid) + ": "
@@ -357,9 +382,11 @@ void VideoPipeline::runDetection(
                 }
                 updateCache(cache[fid], completed->result->detections, fingerprints);
 
+                frame_jobs.erase(fid);
                 it = futures.erase(it);
                 --remaining;
                 completed_frames++;
+                job.frames_done.store(completed_frames);
                 // Refill the pipeline.
                 submit_pending();
             } else {
@@ -380,7 +407,7 @@ void VideoPipeline::runDetection(
 // ------------------------------------------------------------------------
 
 void VideoPipeline::applyCensor(
-        const VideoJob                           &job,
+        VideoJob                                 &job,
         cv::VideoCapture                         &cap,
         const std::filesystem::path              &avi_path,
         const VideoCache                         &cache,
@@ -407,6 +434,7 @@ void VideoPipeline::applyCensor(
     if (!pipe) throw std::runtime_error("applyCensor: failed to open ffmpeg pipe");
 
     cap.set(cv::CAP_PROP_POS_FRAMES, 0);
+    job.startPhase(VideoPhase::Censoring, num_frames);
 
     // Iterate the cache as a cursor rather than pre-building all Box objects
     // upfront. On large videos (10k+ frames) materializing every Box ahead of
@@ -419,7 +447,12 @@ void VideoPipeline::applyCensor(
     std::vector<Box> active;   // reused each frame to avoid repeated heap allocation
     active.reserve(32);
 
+    bool cancelled = false;
     for (int i = 0; i < num_frames; ++i) {
+        if (job.cancelled.load()) {
+            cancelled = true;  // stop writing; ffmpeg is closed cleanly below
+            break;
+        }
         cv::Mat frame;
         if (!cap.read(frame)) break;
 
@@ -446,9 +479,12 @@ void VideoPipeline::applyCensor(
 
         // Write raw BGR bytes to ffmpeg.
         std::fwrite(frame.data, 1, vid_w * vid_h * 3, pipe);
+        job.frames_done.store(i + 1);
     }
 
-    if (const int status = ::pclose(pipe); status != 0)
+    const int status = ::pclose(pipe);
+    if (cancelled) throw VideoCancelled();
+    if (status != 0)
         throw std::runtime_error("ffmpeg failed (status " + std::to_string(status) + ") writing " + avi_path.string());
 }
 

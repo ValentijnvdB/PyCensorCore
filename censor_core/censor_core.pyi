@@ -301,6 +301,11 @@ class ImagePipeline:
         """Every label the pipeline can produce, mapped to the model that produces it."""
         ...
 
+    @property
+    def graph(self) -> ModelGraph:
+        """The model graph: ``graph.stage(model_name).polygons`` tells which models segment."""
+        ...
+
     def start(self) -> None:
         """Start the worker threads.  Must be called before :meth:`submit`."""
         ...
@@ -360,6 +365,30 @@ def wait_any(handles: list[JobHandle]) -> JobHandle:
             process(done.job)
     """
     ...
+
+# ── ModelGraph ────────────────────────────────────────────────────────────────
+
+class StageInfo:
+    """One stage (model) of an :class:`ImagePipeline`."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def polygons(self) -> bool:
+        """``True`` if the stage outputs polygons (a segmentation model or the landmark stage)."""
+        ...
+
+class ModelGraph:
+    """Read-only view of the models of an :class:`ImagePipeline` (``ImagePipeline.graph``)."""
+
+    def stage(self, name: str) -> StageInfo:
+        """
+        The stage of a model name (a value of ``ImagePipeline.labels``).
+
+        Raises ``KeyError`` for an unknown model.
+        """
+        ...
 
 # ── VideoJob ──────────────────────────────────────────────────────────────────
 
@@ -472,6 +501,45 @@ class VideoJob:
         """
         ...
 
+    # ── progress and cancel (safe to use from another thread while submit() runs) ──
+
+    @property
+    def phase(self) -> Literal["detecting", "censoring", "encoding", "done"] | None:
+        """
+        ``None`` before the job starts, then ``"detecting"`` (running the models on
+        the frames that need it), ``"censoring"`` (drawing the censor on every frame),
+        ``"encoding"`` (writing the output file) and ``"done"`` (also after an error
+        or a cancel).
+        """
+        ...
+
+    @property
+    def frames_done(self) -> int:
+        """Frames finished in the current phase; reset to 0 when a phase starts."""
+        ...
+
+    @property
+    def frames_total(self) -> int:
+        """
+        Frames in the current phase: the frames that need detection (analysed at
+        ``censor_fps`` and not in the cache), or every frame when censoring. 0 when
+        unknown (encoding) or when there is nothing to detect.
+        """
+        ...
+
+    @property
+    def cancelled(self) -> bool:
+        """Whether :meth:`cancel` was called."""
+        ...
+
+    def cancel(self) -> None:
+        """
+        Stop the job as soon as possible, also while :meth:`VideoPipeline.submit`
+        runs in another thread. Never blocks. The job then ends with
+        ``success=False``, ``error == "cancelled"`` and no output file.
+        """
+        ...
+
 # ── VideoPipeline ─────────────────────────────────────────────────────────────
 
 class VideoPipeline:
@@ -525,11 +593,12 @@ class VideoPipeline:
         Process *job* synchronously.
 
         Blocks until the video is fully censored and written to disk (or an
-        error occurs).  The GIL is released for the duration of the call so
-        other Python threads remain responsive.
+        error occurs, or ``job.cancel()`` is called).  The GIL is released for
+        the duration of the call, so other Python threads can read
+        ``job.phase`` / ``frames_done`` / ``frames_total`` or call ``job.cancel()``.
 
-        Returns the completed :class:`VideoJob` with ``success``, ``error``,
-        and ``result`` populated.
+        Fills in *job* itself (``success``, ``error``, ``result``) and returns
+        the same object.
         """
         ...
 

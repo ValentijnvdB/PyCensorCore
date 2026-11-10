@@ -184,6 +184,29 @@ A `Job` without a config runs every model and returns the detections uncensored.
 `cache_base_dir` set, results are cached per model; changing one model's settings only reruns that
 model.
 
+### Video progress and cancel
+
+`VideoPipeline.submit(job)` fills in the `VideoJob` you pass (and returns it). While it runs,
+another thread can follow it and stop it:
+
+```python
+import threading
+
+job = cc.VideoJob("in.mp4", "out.mp4", config=cfg)
+threading.Thread(target=vp.submit, args=(job,)).start()
+
+job.phase         # None, then 'detecting', 'censoring', 'encoding', 'done'
+job.frames_done   # frames finished in the current phase
+job.frames_total  # frames in the current phase (0 when unknown, e.g. while encoding)
+job.cancel()      # stops within a fraction of a second: success=False, error == "cancelled"
+```
+
+A cancelled job leaves no output file or temporary AVI behind; detections already written to the
+cache stay there. `phase` is `"done"` after every finish, also after an error or a cancel.
+
+`ImagePipeline.graph.stage(model).polygons` tells whether a model outputs polygons (segmentation),
+e.g. to check that `shape: mask` and `clip_to` use segmentation labels before running a job.
+
 To run a single model directly, use `cc.YoloModel(path, classes=[...], min_confidence=...)` and its
 `detect(image)`; `names`, `labels`, `task`, `layout` and `input_size` describe the model.
 

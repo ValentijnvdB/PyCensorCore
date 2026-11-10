@@ -211,6 +211,12 @@ void ModelGraph::stop() {
     }
 }
 
+std::optional<bool> ModelGraph::stagePolygons(const std::string& name) const {
+    for (const auto& s : _stages)
+        if (s->name == name) return s->polygons;
+    return std::nullopt;
+}
+
 const ModelGraph::Stage& ModelGraph::stage(const std::string& name) const {
     for (const auto& s : _stages)
         if (s->name == name) return *s;

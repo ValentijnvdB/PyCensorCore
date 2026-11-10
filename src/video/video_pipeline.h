@@ -51,10 +51,12 @@ public:
 
     /**
      * Process a single video synchronously.  Blocks until the video is fully
-     * censored and written to disk (or an error occurs).
-     * The returned VideoJob has success/error populated.
+     * censored and written to disk (or an error occurs, or job.cancel() is called).
+     * Fills in job.success/error/result and updates job.phase/frames_done/frames_total
+     * while it runs; phase ends at Done in every case. A cancelled job ends with
+     * error "cancelled" and leaves no output file or temporary AVI behind.
      */
-    VideoJob submit(VideoJob job) const;
+    void submit(VideoJob &job) const;
 
 private:
     int _max_concurrent_jobs;
@@ -65,7 +67,7 @@ private:
     // Detection pass --------------------------------
     /** Analyses the frames whose cached detections are incomplete; updates `cache`. */
     void runDetection(
-        const VideoJob                           &job,
+        VideoJob                                 &job,
         cv::VideoCapture                         &cap,
         double                                    video_fps,
         int                                       num_frames,
@@ -74,7 +76,7 @@ private:
 
     // Censor pass --------------------------------
     void applyCensor(
-        const VideoJob                           &job,
+        VideoJob                                 &job,
         cv::VideoCapture                         &cap,
         const std::filesystem::path              &avi_path,
         const VideoCache                         &cache,

@@ -5,6 +5,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,9 @@ public:
 
     /** Stage names in config order, landmarks last. */
     [[nodiscard]] const std::vector<std::string>& stageNames() const { return _order; }
+
+    /** Whether a stage outputs polygons (segmentation / landmarks); nullopt for an unknown stage name. */
+    [[nodiscard]] std::optional<bool> stagePolygons(const std::string& name) const;
 
     /** Every label the pipeline can produce -> the stage that produces it. */
     [[nodiscard]] const std::map<std::string, std::string>& labels() const { return _labelOwner; }

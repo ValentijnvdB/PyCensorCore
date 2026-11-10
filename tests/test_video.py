@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import threading
+import time
 
 import cv2
 import pytest
@@ -161,3 +163,105 @@ def test_video_gif_from_mp4(cc, pipelines, images_dir, tmp_path) -> None:
     assert job.success, job.error
     vcodec, acodec, _, _ = _probe(out)
     assert (vcodec, acodec) == ("gif", "")
+
+
+# ------------------------------------------------------------------ progress and cancel
+
+PHASES = ["detecting", "censoring", "encoding", "done"]
+
+
+class _Watcher(threading.Thread):
+    """Samples (phase, frames_done, frames_total) of a job while submit() runs in this thread's sibling."""
+
+    def __init__(self, job, cancel_during=None):
+        super().__init__(daemon=True)
+        self.job, self.cancel_during = job, cancel_during
+        self.samples: list[tuple] = []
+        self.cancelled_at: tuple | None = None
+        self.cancel_time: float | None = None
+        self.stop = threading.Event()
+
+    def run(self) -> None:
+        while not self.stop.is_set():
+            sample = (self.job.phase, self.job.frames_done, self.job.frames_total)
+            self.samples.append(sample)
+            if self.cancel_during and self.cancelled_at is None and sample[0] == self.cancel_during \
+                    and sample[1] >= 1:
+                self.job.cancel()
+                self.cancelled_at, self.cancel_time = sample, time.monotonic()
+            time.sleep(0.0005)
+
+
+def _submit_watched(vp, job, cancel_during=None) -> _Watcher:
+    watcher = _Watcher(job, cancel_during)
+    watcher.start()
+    try:
+        vp.submit(job)
+    finally:
+        watcher.stop.set()
+        watcher.join()
+    return watcher
+
+
+@needs_ffmpeg
+def test_video_progress_ends_done(cc, pipelines, images_dir, tmp_path) -> None:
+    src = tmp_path / "in.mp4"
+    _make_clip(images_dir, src)
+    _, config = SCENARIOS["faces_bar"]
+    job = cc.VideoJob(str(src), str(tmp_path / "out.mp4"), config=config, censor_fps=FPS, use_cache=False)
+    assert job.phase is None and not job.cancelled
+    assert (job.frames_done, job.frames_total) == (0, 0)
+
+    samples = _submit_watched(cc.VideoPipeline(pipelines["s"]), job).samples
+
+    assert job.success, job.error
+    assert job.phase == "done"
+
+    # Phases appear in order, and the counts never go down within a phase.
+    seen = [s for s in samples if s[0] is not None]
+    order = [PHASES.index(s[0]) for s in seen]
+    assert order == sorted(order), f"phases out of order: {[s[0] for s in seen]}"
+    assert "censoring" in {s[0] for s in seen}
+    for phase in PHASES:
+        done = [d for p, d, _ in seen if p == phase]
+        assert done == sorted(done), f"frames_done went down while {phase}"
+    for phase, done, total in seen:
+        if phase == "detecting":
+            assert total == N_FRAMES and 0 <= done <= total  # no cache: every analysed frame
+        elif phase == "censoring":
+            assert total == N_FRAMES and 0 <= done <= total
+        elif phase == "encoding":
+            assert total == 0
+
+
+@needs_ffmpeg
+def test_video_cancel_before_start(cc, pipelines, images_dir, tmp_path) -> None:
+    src = tmp_path / "in.mp4"
+    _make_clip(images_dir, src)
+    _, config = SCENARIOS["faces_bar"]
+    job = cc.VideoJob(str(src), str(tmp_path / "out.mp4"), config=config, use_cache=False)
+    job.cancel()
+    assert job.cancelled
+
+    cc.VideoPipeline(pipelines["s"]).submit(job)
+    assert not job.success and job.error == "cancelled" and job.phase == "done"
+    assert not (tmp_path / "out.mp4").exists()
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("during", ["detecting", "censoring"])
+def test_video_cancel_while_running(cc, pipelines, images_dir, tmp_path, during) -> None:
+    src = tmp_path / "in.mp4"
+    _make_clip(images_dir, src)
+    _, config = SCENARIOS["faces_bar"]
+    job = cc.VideoJob(str(src), str(tmp_path / "out.mp4"), config=config, censor_fps=FPS, use_cache=False)
+
+    watcher = _submit_watched(cc.VideoPipeline(pipelines["s"]), job, cancel_during=during)
+    stopped = time.monotonic()
+
+    assert watcher.cancelled_at is not None, f"never saw phase {during!r}: {watcher.samples[-1:]}"
+    assert not job.success and job.error == "cancelled"
+    assert job.phase == "done"
+    assert stopped - watcher.cancel_time < 0.5, "took too long to stop after cancel()"
+    assert not (tmp_path / "out.mp4").exists()
+    assert not any(p.suffix == ".avi" for p in tmp_path.rglob("*")), "temporary AVI left behind"

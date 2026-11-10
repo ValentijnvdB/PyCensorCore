@@ -25,6 +25,24 @@
 namespace py = pybind11;
 using json = nlohmann::json;
 
+// ------------------------------------ ImagePipeline.graph ------------------------------------
+
+/** Minimal read-only view of an ImagePipeline's model graph: graph.stage(name).polygons. */
+struct PyStageInfo {
+    std::string name;
+    bool        polygons = false;
+};
+
+struct PyModelGraph {
+    const ImagePipeline* pipeline;
+
+    [[nodiscard]] PyStageInfo stage(const std::string& name) const {
+        const auto polygons = pipeline->graph().stagePolygons(name);
+        if (!polygons) throw py::key_error("unknown model '" + name + "'");
+        return {name, *polygons};
+    }
+};
+
 // ------------------------------------ numpy <-> cv::Mat ------------------------------------
 
 static cv::Mat numpyToMat(const py::array_t<uint8_t>& array) {
@@ -364,6 +382,19 @@ the keyword arguments override them.
             return h.future.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready;
         });
 
+    // ------------------------------------ ModelGraph (view) ------------------------------------
+    py::class_<PyStageInfo>(m, "StageInfo", "One stage (model) of the pipeline.")
+        .def_readonly("name",     &PyStageInfo::name)
+        .def_readonly("polygons", &PyStageInfo::polygons,
+             "True if the stage outputs polygons (a segmentation model or the landmark stage).")
+        .def("__repr__", [](const PyStageInfo& s) {
+            return "StageInfo(name='" + s.name + "', polygons=" + (s.polygons ? "True" : "False") + ")";
+        });
+
+    py::class_<PyModelGraph>(m, "ModelGraph", "Read-only view of the models of an ImagePipeline.")
+        .def("stage", &PyModelGraph::stage, py::arg("name"),
+             "The stage of a model name (a value of ImagePipeline.labels); KeyError if unknown.");
+
     // ------------------------------------ ImagePipeline ------------------------------------
     py::class_<ImagePipeline>(m, "ImagePipeline", R"doc(
 Runs the configured models and censors images.
@@ -387,6 +418,9 @@ the same structure directly: ImagePipeline(models=[{...}], landmarks={...}).
              "Stage names in pipeline order ('landmarks' last, if configured).")
         .def_property_readonly("labels", [](const ImagePipeline& p) { return p.graph().labels(); },
              "Every label the pipeline can produce, mapped to the model that produces it.")
+        .def_property_readonly("graph",
+             py::cpp_function([](const ImagePipeline& p) { return PyModelGraph{&p}; }, py::keep_alive<0, 1>()),
+             "The model graph: graph.stage(model_name).polygons.")
         .def("start", &ImagePipeline::start)
         .def("stop",  &ImagePipeline::stop)
         .def_property_readonly("is_running", &ImagePipeline::is_running)
@@ -425,7 +459,7 @@ the same structure directly: ImagePipeline(models=[{...}], landmarks={...}).
     }, py::arg("handles"));
 
     // ------------------------------------ VideoJob ------------------------------------
-    py::class_<VideoJob>(m, "VideoJob")
+    py::class_<VideoJob, std::shared_ptr<VideoJob>>(m, "VideoJob")
         .def(py::init([](
             const std::string& video_path,
             const std::string& output_path,
@@ -440,7 +474,8 @@ the same structure directly: ImagePipeline(models=[{...}], landmarks={...}).
             const bool         skip_existing,
             const bool         use_cache
         ) {
-            VideoJob job;
+            auto ptr = std::make_shared<VideoJob>();
+            VideoJob& job = *ptr;
             job.video_path  = video_path;
             job.output_path = output_path;
 
@@ -463,7 +498,7 @@ the same structure directly: ImagePipeline(models=[{...}], landmarks={...}).
 
             job.config = optionalCensorConfig(config);
 
-            return job;
+            return ptr;
         }),
             py::arg("video_path"),
             py::arg("output_path"),
@@ -524,7 +559,21 @@ the same structure directly: ImagePipeline(models=[{...}], landmarks={...}).
         .def_property_readonly("result", [](const VideoJob& j) -> py::object {
             // result holds the final output path on success
             return j.result ? py::cast(j.result->string()) : py::none();
-        });
+        })
+        // ------------------------------------ progress and cancel (thread-safe) ------------------------------------
+        .def_property_readonly("phase", [](const VideoJob& j) -> py::object {
+            const char* name = toString(j.phase.load());
+            return name ? py::cast(std::string(name)) : py::none();
+        }, "None before the job starts, then 'detecting', 'censoring', 'encoding' and 'done' "
+           "(also after an error or cancel).")
+        .def_property_readonly("frames_done", [](const VideoJob& j) { return j.frames_done.load(); },
+             "Frames finished in the current phase.")
+        .def_property_readonly("frames_total", [](const VideoJob& j) { return j.frames_total.load(); },
+             "Frames in the current phase: frames that need detection, or all frames when censoring; "
+             "0 when unknown (encoding) or nothing to do.")
+        .def_property_readonly("cancelled", [](const VideoJob& j) { return j.cancelled.load(); })
+        .def("cancel", [](VideoJob& j) { j.cancel(); },
+             "Stop the job as soon as possible, also while it runs; it then fails with error 'cancelled'.");
 
     // ------------------------------------ VideoPipeline ------------------------------------
     py::class_<VideoPipeline>(m, "VideoPipeline")
@@ -539,11 +588,14 @@ the same structure directly: ImagePipeline(models=[{...}], landmarks={...}).
                 return std::make_unique<VideoPipeline>(pipeline, max_concurrent_jobs);
             }),
             py::arg("pipeline"), py::arg("max_concurrent_jobs") = 128)
-        .def("submit", [](VideoPipeline& vp, VideoJob job) {
-            // submit() blocks for the full video duration — release the GIL so
-            // other Python threads stay responsive.
-            py::gil_scoped_release release;
-            return vp.submit(std::move(job));
+        .def("submit", [](const VideoPipeline& vp, const std::shared_ptr<VideoJob>& job) {
+            // submit() blocks for the full video duration — release the GIL so other
+            // Python threads can read the job's progress or cancel it meanwhile.
+            {
+                py::gil_scoped_release release;
+                vp.submit(*job);
+            }
+            return job;  // the same object, filled in
         }, py::arg("job"))
         // __enter__ returns self; the owned ImagePipeline was already started
         // inside the VideoPipeline constructor, so nothing extra is needed here.
