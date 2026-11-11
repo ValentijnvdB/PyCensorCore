@@ -155,8 +155,9 @@ static PipelineConfig pipelineConfigFromPy(const py::object& models, const py::o
 // ------------------------------------ JobHandle ------------------------------------
 
 struct JobHandle {
-    std::shared_ptr<Job>                 job;
-    std::future<std::shared_ptr<Job>>    future;
+    std::shared_ptr<Job>                       job;
+    // shared, so wait() can be called again and done() still works after wait()
+    std::shared_future<std::shared_ptr<Job>>   future;
 };
 
 static std::shared_ptr<JobHandle> wait_any(const std::vector<std::shared_ptr<JobHandle>>& handles) {
@@ -425,7 +426,7 @@ the same structure directly: ImagePipeline(models=[{...}], landmarks={...}).
         .def("stop",  &ImagePipeline::stop)
         .def_property_readonly("is_running", &ImagePipeline::is_running)
         .def("submit", [](ImagePipeline& p, std::shared_ptr<Job> job) {
-            return std::make_shared<JobHandle>(JobHandle{ job, p.submit(job) });
+            return std::make_shared<JobHandle>(JobHandle{ job, p.submit(job).share() });
         }, py::arg("job"))
         .def("process_batch", [](ImagePipeline& p, std::vector<std::shared_ptr<Job>> jobs) {
             std::vector<std::future<std::shared_ptr<Job>>> futures;

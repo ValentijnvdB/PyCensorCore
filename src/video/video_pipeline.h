@@ -13,8 +13,8 @@
 
 
 /**
- * Derive the cache file path for a given video path and detection size.
- * e.g. <cache_base_dir>/<stem>.bin
+ * The cache file of a video, named after its contents (not its file name), so the same video under another name
+ * or in another folder finds it: <cache_base_dir>/<hash>.video.bin. Reads the whole file.
  */
 std::filesystem::path videoCachePath(
     const std::filesystem::path &video_path,

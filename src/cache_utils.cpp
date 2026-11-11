@@ -1,6 +1,11 @@
 #include "cache_utils.h"
 
+#include <atomic>
 #include <cstdio>
+#include <fstream>
+#include <iomanip>
+#include <random>
+#include <sstream>
 #include <stdexcept>
 
 // Format (little-endian, native sizes):
@@ -33,6 +38,33 @@ struct FileGuard {
     FileGuard(const FileGuard&)            = delete;
     FileGuard& operator=(const FileGuard&) = delete;
 };
+
+/**
+ * Writes `path` atomically: `body(FILE*)` writes a temporary file next to it, which then replaces `path`.
+ * Throws std::runtime_error if the file can't be written.
+ */
+template <typename Body>
+void writeAtomically(const std::filesystem::path& path, Body&& body) {
+    std::filesystem::create_directories(path.parent_path());
+    static std::atomic<uint64_t> counter{0};
+    static const uint64_t salt = std::random_device{}();
+    const auto tmp = path.parent_path() /
+        (".tmp_" + path.filename().string() + "." + hexHash(salt ^ (counter.fetch_add(1) * 0x9E3779B97F4A7C15ULL)));
+
+    bool ok = false;
+    {
+        const FileGuard fg(tmp.string().c_str(), "wb");
+        if (!fg) throw std::runtime_error("cannot write cache file " + path.string());
+        body(fg.f);
+        ok = std::fflush(fg.f) == 0 && !std::ferror(fg.f);
+    }
+    std::error_code ec;
+    if (ok) std::filesystem::rename(tmp, path, ec);
+    if (!ok || ec) {
+        std::filesystem::remove(tmp, ec);
+        throw std::runtime_error("cannot write cache file " + path.string());
+    }
+}
 
 // ------------------------------------ write ------------------------------------
 
@@ -165,12 +197,11 @@ CacheEntries readImageCache(const std::optional<std::filesystem::path>& path) {
 }
 
 void writeImageCache(const std::filesystem::path& path, const CacheEntries& entries) {
-    std::filesystem::create_directories(path.parent_path());
-    const FileGuard fg(path.string().c_str(), "wb");
-    if (!fg) throw std::runtime_error("cannot write cache file " + path.string());
-    writeRaw(fg.f, IMG_CACHE_MAGIC);
-    writeRaw(fg.f, CACHE_VERSION);
-    writeEntries(fg.f, entries);
+    writeAtomically(path, [&](std::FILE* f) {
+        writeRaw(f, IMG_CACHE_MAGIC);
+        writeRaw(f, CACHE_VERSION);
+        writeEntries(f, entries);
+    });
 }
 
 // ------------------------------------ video cache ------------------------------------
@@ -190,14 +221,42 @@ VideoCache readVideoCache(const std::filesystem::path& path) {
 }
 
 void writeVideoCache(const std::filesystem::path& path, const VideoCache& cache) {
-    std::filesystem::create_directories(path.parent_path());
-    const FileGuard fg(path.string().c_str(), "wb");
-    if (!fg) throw std::runtime_error("cannot write cache file " + path.string());
-    writeRaw(fg.f, VID_CACHE_MAGIC);
-    writeRaw(fg.f, CACHE_VERSION);
-    writeRaw(fg.f, static_cast<uint32_t>(cache.size()));
-    for (const auto& [frame, entries] : cache) {
-        writeRaw(fg.f, static_cast<uint32_t>(frame));
-        writeEntries(fg.f, entries);
+    writeAtomically(path, [&](std::FILE* f) {
+        writeRaw(f, VID_CACHE_MAGIC);
+        writeRaw(f, CACHE_VERSION);
+        writeRaw(f, static_cast<uint32_t>(cache.size()));
+        for (const auto& [frame, entries] : cache) {
+            writeRaw(f, static_cast<uint32_t>(frame));
+            writeEntries(f, entries);
+        }
+    });
+}
+
+// ------------------------------------ cache keys ------------------------------------
+
+uint64_t fnv1a64(const void* data, const size_t size, uint64_t hash) {
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    for (size_t i = 0; i < size; ++i) {
+        hash ^= static_cast<uint64_t>(bytes[i]);
+        hash *= 1099511628211ULL;
     }
+    return hash;
+}
+
+std::string hexHash(const uint64_t hash) {
+    std::ostringstream oss;
+    oss << std::hex << std::setw(16) << std::setfill('0') << hash;
+    return oss.str();
+}
+
+std::string hashFile(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot read " + path.string());
+    std::vector<char> buffer(1 << 20);
+    uint64_t hash = FNV_OFFSET_BASIS;
+    while (in.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) || in.gcount() > 0) {
+        hash = fnv1a64(buffer.data(), static_cast<size_t>(in.gcount()), hash);
+    }
+    if (in.bad()) throw std::runtime_error("cannot read " + path.string());
+    return hexHash(hash);
 }

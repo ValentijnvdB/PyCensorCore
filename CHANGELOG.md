@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.2.0
+
+- Video caches are named after the video's contents (`<hash>.video.bin`) instead of its file name.
+  The same video under another name or in another folder now finds its cache, and two different
+  videos with the same name no longer share one. Caches written by earlier versions are not used
+  (they can be deleted).
+- A video job that is cancelled or fails while detecting saves the frames it already detected to the
+  cache, so the next job for that video continues from there.
+- Cache files are written atomically (a temporary file, then a rename), so a reader never sees a
+  half-written file.
+
+## 2.1.1
+
+- `JobHandle.done()` no longer raises `std::future_error: No associated state` after `wait()`, and
+  `wait()` can be called more than once.
+
 ## 2.1.0
 
 - `VideoJob` progress: read-only `phase` (`None`, `'detecting'`, `'censoring'`, `'encoding'`, `'done'`),

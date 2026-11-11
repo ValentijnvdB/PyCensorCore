@@ -182,7 +182,9 @@ target is not censored itself.
 
 A `Job` without a config runs every model and returns the detections uncensored. With
 `cache_base_dir` set, results are cached per model; changing one model's settings only reruns that
-model.
+model. Cache files are named after the content: an image after its pixels (`<hash>`), a video after
+its file (`<hash>.video.bin`), so the same video under another name or in another folder finds its
+cache, and two different videos with the same name never share one.
 
 ### Video progress and cancel
 
@@ -201,8 +203,9 @@ job.frames_total  # frames in the current phase (0 when unknown, e.g. while enco
 job.cancel()      # stops within a fraction of a second: success=False, error == "cancelled"
 ```
 
-A cancelled job leaves no output file or temporary AVI behind; detections already written to the
-cache stay there. `phase` is `"done"` after every finish, also after an error or a cancel.
+A cancelled job leaves no output file or temporary AVI behind. The frames it already detected are
+saved to the cache (also when a job fails), so the next job for the same video only detects the
+frames still missing. `phase` is `"done"` after every finish, also after an error or a cancel.
 
 `ImagePipeline.graph.stage(model).polygons` tells whether a model outputs polygons (segmentation),
 e.g. to check that `shape: mask` and `clip_to` use segmentation labels before running a job.

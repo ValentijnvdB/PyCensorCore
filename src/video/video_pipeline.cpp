@@ -122,9 +122,22 @@ static std::string audioCodec(const std::string &output_container, const std::st
 std::filesystem::path videoCachePath(
         const std::filesystem::path &video_path,
         const std::filesystem::path &cache_base_dir) {
-    const std::string stem = video_path.stem().string() + ".bin";
-    return cache_base_dir / stem;
+    return cache_base_dir / (hashFile(video_path) + ".video.bin");
 }
+
+namespace {
+
+/** Writes the cache; a failure costs time later, but must not fail (or hide the error of) the job. */
+void saveVideoCache(const std::filesystem::path &cache_path, const VideoCache &cache) {
+    try {
+        writeVideoCache(cache_path, cache);
+    } catch (const std::exception &e) {
+        std::cerr << "[censor_core] WARNING: could not write the video cache " << cache_path.string()
+                  << ": " << e.what() << std::endl;
+    }
+}
+
+}  // namespace
 
 // ------------------------------------------------------------------------
 //  Frame sampling
@@ -237,10 +250,14 @@ void VideoPipeline::submitImpl(VideoJob &job, const std::filesystem::path &avi_p
     }
 
     // ------------------------------------ Detection pass ------------------------------------
-    runDetection(job, cap, video_fps, num_frames, cache, fingerprints);
-
-    if (job.use_cache && job.cache_base_dir.has_value())
-        writeVideoCache(cache_path, cache);
+    try {
+        runDetection(job, cap, video_fps, num_frames, cache, fingerprints);
+    } catch (...) {
+        // Also after a cancel or an error: the next job only detects the frames still missing.
+        if (!cache_path.empty()) saveVideoCache(cache_path, cache);
+        throw;
+    }
+    if (!cache_path.empty()) saveVideoCache(cache_path, cache);
 
     if (job.early_exit) {
         job.success = true;

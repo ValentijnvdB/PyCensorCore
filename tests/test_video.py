@@ -87,6 +87,70 @@ def test_video_cache_roundtrip(cc, pipelines, images_dir, tmp_path) -> None:
     assert job.success, job.error
 
 
+def _detecting_totals(samples) -> list[int]:
+    """The frames_total of every detecting sample: how many frames a job had to detect."""
+    return [total for phase, _, total in samples if phase == "detecting"]
+
+
+@needs_ffmpeg
+def test_video_cache_is_found_by_content(cc, pipelines, images_dir, tmp_path) -> None:
+    src = tmp_path / "a" / "in.mp4"
+    src.parent.mkdir()
+    _make_clip(images_dir, src)
+    cache = tmp_path / "cache"
+    vp = cc.VideoPipeline(pipelines["s"])
+    _, config = SCENARIOS["faces_bar"]
+    job = vp.submit(cc.VideoJob(str(src), str(tmp_path / "out0.mp4"), config=config, censor_fps=FPS,
+                                cache_base_dir=str(cache)))
+    assert job.success, job.error
+    assert len(list(cache.iterdir())) == 1
+
+    # The same video under another name, in another folder: every frame comes from the cache.
+    copy = tmp_path / "b" / "other name.mp4"
+    copy.parent.mkdir()
+    copy.write_bytes(src.read_bytes())
+    job = cc.VideoJob(str(copy), str(tmp_path / "out1.mp4"), config=config, censor_fps=FPS, cache_base_dir=str(cache))
+    samples = _submit_watched(vp, job).samples
+    assert job.success, job.error
+    assert all(total == 0 for total in _detecting_totals(samples)), "detected frames again"
+    assert len(list(cache.iterdir())) == 1
+
+    # Another video with the same name gets its own cache.
+    other = tmp_path / "c" / "in.mp4"
+    other.parent.mkdir()
+    frame = cv2.imread(str(images_dir / "bus.jpg"))
+    writer = cv2.VideoWriter(str(other), cv2.VideoWriter_fourcc(*"mp4v"), FPS, (frame.shape[1], frame.shape[0]))
+    for _ in range(5):
+        writer.write(frame)
+    writer.release()
+    job = vp.submit(cc.VideoJob(str(other), str(tmp_path / "out2.mp4"), config=config, censor_fps=FPS,
+                                cache_base_dir=str(cache)))
+    assert job.success, job.error
+    assert len(list(cache.iterdir())) == 2
+
+
+@needs_ffmpeg
+def test_video_cancelled_while_detecting_keeps_its_detections(cc, pipelines, images_dir, tmp_path) -> None:
+    src = tmp_path / "in.mp4"
+    _make_clip(images_dir, src)
+    cache = tmp_path / "cache"
+    vp = cc.VideoPipeline(pipelines["s"])
+    _, config = SCENARIOS["faces_bar"]
+
+    job = cc.VideoJob(str(src), str(tmp_path / "out.mp4"), config=config, censor_fps=FPS, cache_base_dir=str(cache))
+    watcher = _submit_watched(vp, job, cancel_during="detecting")
+    assert watcher.cancelled_at is not None, "never saw the job detecting"
+    assert job.error == "cancelled"
+    _, detected, full = watcher.cancelled_at
+    assert any(cache.iterdir()), "the detections were not saved"
+
+    # The next job only detects the frames that were still missing.
+    job = cc.VideoJob(str(src), str(tmp_path / "out.mp4"), config=config, censor_fps=FPS, cache_base_dir=str(cache))
+    samples = _submit_watched(vp, job).samples
+    assert job.success, job.error
+    assert max(_detecting_totals(samples), default=0) <= full - detected, samples
+
+
 @needs_ffmpeg
 def test_video_without_config_needs_early_exit(cc, pipelines, images_dir, tmp_path) -> None:
     src = tmp_path / "in.mp4"

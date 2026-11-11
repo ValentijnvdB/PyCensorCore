@@ -5,9 +5,6 @@
 
 #include <opencv2/imgcodecs.hpp>
 
-#include <iomanip>
-#include <sstream>
-
 #include "../box/box.h"
 #include "../cache_utils.h"
 #include "../censor.h"
@@ -20,25 +17,10 @@ static constexpr auto QUEUE_TIMEOUT = std::chrono::milliseconds(1);
 // Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Hash a image
- * @param image the image to hash
- * @return the image hash
- */
+/** Hash of an image's pixels: the name of its cache file. */
 std::string hashImage(const cv::Mat& image) {
     const cv::Mat continuous = image.isContinuous() ? image : image.clone();
-    const uint8_t* data = continuous.data;
-    const size_t   size = continuous.total() * continuous.elemSize();
-
-    uint64_t hash = 14695981039346656037ULL;
-    for (size_t i = 0; i < size; ++i) {
-        hash ^= static_cast<uint64_t>(data[i]);
-        hash *= 1099511628211ULL;
-    }
-
-    std::ostringstream oss;
-    oss << std::hex << std::setw(16) << std::setfill('0') << hash;
-    return oss.str();
+    return hexHash(fnv1a64(continuous.data, continuous.total() * continuous.elemSize()));
 }
 
 
