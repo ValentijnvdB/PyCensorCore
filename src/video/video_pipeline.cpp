@@ -375,8 +375,10 @@ void VideoPipeline::runDetection(
     // Seed the pipeline.
     submit_pending();
 
-    unsigned int update_interval_percentage = 5;
-    unsigned int next_user_update = num_frames * update_interval_percentage/100;
+    // Report every 5% of the frames this pass detects (not of the whole video: only the
+    // frames sampled at censor_fps and missing from the cache are detected).
+    const size_t report_step = std::max<size_t>(1, needed.size() * 5 / 100);
+    size_t next_user_update = report_step;
     unsigned int completed_frames = 0;
 
     size_t remaining = needed.size();
@@ -411,8 +413,8 @@ void VideoPipeline::runDetection(
             }
 
             if (completed_frames >= next_user_update) {
-                std::cout << "Frames done: " << completed_frames << "/" << num_frames << std::endl;
-                next_user_update += num_frames * update_interval_percentage/100;
+                std::cout << "Frames done: " << completed_frames << "/" << needed.size() << std::endl;
+                next_user_update += report_step;
             }
         }
     }

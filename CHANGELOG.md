@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.1
+
+- The `Frames done: n/total` log line of video detection counts against the frames it detects
+  (sampled at `censor_fps`, not cached) instead of every frame of the video, so it ends at the
+  total instead of part-way, and is printed every 5% of them.
+
 ## 2.2.0
 
 - Video caches are named after the video's contents (`<hash>.video.bin`) instead of its file name.
