@@ -43,6 +43,13 @@ struct CsCustom {
     int                                        priority;
 };
 
+bool operator==(const CsBlur& a, const CsBlur& b);
+bool operator==(const CsPixel& a, const CsPixel& b);
+bool operator==(const CsBar& a, const CsBar& b);
+bool operator==(const CsDebug& a, const CsDebug& b);
+bool operator==(const CsAIRemove& a, const CsAIRemove& b);
+bool operator==(const CsCustom& a, const CsCustom& b);   // same plugin and options
+
 using CensorStyle = std::variant<CsBlur, CsPixel, CsBar, CsAIRemove, CsDebug, CsCustom>;
 using InverseCensorStyle = std::variant<CsBlur, CsPixel, CsBar, CsCustom>;
 
@@ -94,7 +101,14 @@ struct CensorConfig {
     bool                                     enable_watermark;
     std::filesystem::path                    stickers_dir;          // root folder for sticker overlays
     std::map<std::string, float>             clip_min_probability;  // clip_to target -> score threshold
+    // style name (see censorStyleName) -> whether overlapping areas of that style are censored as one;
+    // styles not in it are (DEFAULT_MERGE_OVERLAPPING_AREAS)
+    std::map<std::string, bool>              merge_overlapping_areas;
+
+    bool mergesOverlapping(const CensorStyle& style) const;
 };
+
+constexpr bool DEFAULT_MERGE_OVERLAPPING_AREAS = true;
 
 // -------------------------------- Public API --------------------------------
 
@@ -103,6 +117,9 @@ CensorConfig  loadCensorConfig(const std::string& path);
 
 /// Construct directly from a parsed JSON object (used by pybind11 bindings).
 CensorConfig  censorConfigFromJson(const nlohmann::json& j);
+
+/// The name of a style as merge_overlapping_areas writes it: "blur", "custom, <name>".
+std::string censorStyleName(const CensorStyle& style);
 
 /// Return the priority of a censor style. Lower = higher priority.
 int getCensorStylePriority(CensorStyle style);

@@ -44,6 +44,22 @@ extern "C" int cs_inverse(cs_image* image, const cs_options* options, char* erro
 }
 '''
 
+# Appends a line to the file in the `log` option for every call: counts how often an area is censored.
+COUNT = r'''
+#include <stdio.h>
+#include "censor_style_plugin.h"
+
+extern "C" int cs_censor(cs_image* region, const cs_mask* mask, const cs_options* options,
+                         const cs_context* context, char* error, int error_size) {
+    FILE* log = fopen(cs_option(options, "log"), "a");
+    if (log == NULL)
+        return cs_set_error(error, error_size, "cannot open the log");
+    fprintf(log, "%s %d %d %d %d\n", context->label, context->x, context->y, context->width, context->height);
+    fclose(log);
+    return 0;
+}
+'''
+
 NO_CENSOR = '#include "censor_style_plugin.h"\nextern "C" int something(void) { return 0; }\n'
 NO_INVERSE = r'''
 #include "censor_style_plugin.h"
@@ -65,7 +81,7 @@ def plugins(cc, tmp_path_factory) -> dict[str, str]:
         pytest.skip("no C++ compiler")
     out = tmp_path_factory.mktemp("plugins")
     built = {}
-    for name, source in (("fill", FILL), ("no_censor", NO_CENSOR), ("no_inverse", NO_INVERSE), ("no_abi", NO_ABI)):
+    for name, source in (("fill", FILL), ("count", COUNT), ("no_censor", NO_CENSOR), ("no_inverse", NO_INVERSE), ("no_abi", NO_ABI)):
         src = out / f"{name}.cpp"
         src.write_text(source)
         lib = out / f"{name}.so"
@@ -167,3 +183,62 @@ def test_custom_inverse_style(cc, pipelines, plugins, zidane) -> None:
     out = job.result["image"]
     assert (out[0, 0] == 7).all()
     assert (out != 7).any(axis=2).sum() > 100, "the inverse faces stay visible"
+
+
+# ------------------------------------------------ merging overlapping areas ------------------------------------------------
+# The two faces in zidane.jpg, grown until their areas overlap.
+_WIDE_FACES = {"shape": "rectangle", "width_area_safety": 4.0, "height_area_safety": 0.5}
+
+
+def _count_calls(cc, pipelines, plugins, zidane, tmp_path, **top) -> list[str]:
+    tmp_path.mkdir(exist_ok=True)
+    log = tmp_path / "calls.log"
+    style = {**_style(plugins, "count"), "log": str(log)}
+    config = _cfg(["FACE_MALE"], {"FACE_MALE": {"censor_style": style, **_WIDE_FACES}}, **top)
+    job = _run(cc, pipelines, zidane.copy(), config)
+    assert job.success, job.error
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_overlapping_areas_are_censored_once(cc, pipelines, plugins, zidane, tmp_path) -> None:
+    (tmp_path / "styles" / "count").mkdir(parents=True)  # merge_overlapping_areas only takes installed styles
+    separate = _count_calls(cc, pipelines, plugins, zidane, tmp_path / "a", custom_styles_dir=str(tmp_path / "styles"),
+                            merge_overlapping_areas={"custom, count": False})
+    assert len(separate) == 2, separate
+    merged = _count_calls(cc, pipelines, plugins, zidane, tmp_path / "b")
+    assert len(merged) == 1, merged
+    # the one call covers both areas
+    x, y, w, h = map(int, merged[0].split()[1:])
+    for line in separate:
+        sx, sy, sw, sh = map(int, line.split()[1:])
+        assert x <= sx and y <= sy and sx + sw <= x + w and sy + sh <= y + h
+
+
+def test_builtin_style_overlap_is_blurred_once(cc, pipelines, zidane) -> None:
+    def run(**top):
+        config = _cfg(["FACE_MALE"], {"FACE_MALE": {"censor_style": {"type": "blur", "strength": 31}, **_WIDE_FACES}},
+                      **top)
+        job = _run(cc, pipelines, zidane.copy(), config)
+        assert job.success, job.error
+        return job.result["image"]
+    merged, separate = run(), run(merge_overlapping_areas={"blur": False})
+    assert not np.array_equal(merged, separate), "the overlap is blurred twice only when merging is off"
+    assert np.array_equal(merged, run(merge_overlapping_areas={"blur": True}))
+
+
+@pytest.mark.parametrize("merge, warning", [
+    ({"blurr": False}, "unknown censor style 'blurr' (did you mean 'blur'?)"),
+    ({"custom, removed": False}, "'custom, removed' is not an installed custom style"),
+    ({"blur": "no"}, "merge_overlapping_areas.blur must be true or false"),
+    (["blur"], "merge_overlapping_areas must be a mapping"),
+])
+def test_bad_merge_entries_warn(cc, tmp_path, capfd, merge, warning) -> None:
+    cc.Job(config=_cfg(["FACE_MALE"], merge_overlapping_areas=merge, custom_styles_dir=str(tmp_path)))
+    assert warning in capfd.readouterr().err
+
+
+def test_good_merge_entries_do_not_warn(cc, tmp_path, capfd) -> None:
+    (tmp_path / "cartoon").mkdir()
+    cc.Job(config=_cfg(["FACE_MALE"], custom_styles_dir=str(tmp_path),
+                       merge_overlapping_areas={"blur": False, "pixel": True, " custom ,cartoon": False}))
+    assert "WARNING" not in capfd.readouterr().err

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.4.0
+
+- Overlapping censor areas with the same style and options are censored once, as one area (their union),
+  instead of the overlap being censored a second time over the first result. The merged area takes its other
+  fields from the highest-scoring box and is drawn where its first box would be. This changes the output where
+  same-style areas overlap.
+- `merge_overlapping_areas: {<style>: true/false}` turns this off per style: a built-in type or
+  `"custom, <name>"` (only for a folder in `custom_styles_dir`). Styles not listed are merged. Unknown or
+  uninstalled styles and non-boolean values give a warning and are ignored.
+- Boxes with the same priority are drawn in the order they were found (stable sort).
+
 ## 2.3.0
 
 - Custom censor styles: `censor_style: {type: custom, name: <name>, plugin_path: <file>, ...options}`

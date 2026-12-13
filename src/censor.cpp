@@ -14,10 +14,41 @@
 
 // ---------------------------- Apply censor ----------------------------
 
+std::vector<Box> mergeOverlappingAreas(const std::vector<const Box*>& boxes, const CensorConfig& config)
+{
+    // indices into boxes, one list per style (and options), in draw order
+    std::vector<std::vector<size_t>> byStyle;
+    for (size_t i = 0; i < boxes.size(); ++i) {
+        auto same = std::find_if(byStyle.begin(), byStyle.end(), [&](const std::vector<size_t>& indices) {
+            return boxes[indices.front()]->censor_style == boxes[i]->censor_style;
+        });
+        if (same == byStyle.end()) byStyle.push_back({i});
+        else same->push_back(i);
+    }
+
+    std::vector<std::pair<size_t, Box>> placed;  // (draw position, box)
+    for (const auto& indices : byStyle) {
+        if (indices.size() > 1 && config.mergesOverlapping(boxes[indices.front()]->censor_style)) {
+            std::vector<Box> styleBoxes;
+            for (size_t i : indices) styleBoxes.push_back(*boxes[i]);
+            for (auto& [first, box] : mergeAreas(styleBoxes))
+                placed.emplace_back(indices[first], std::move(box));  // a merged box takes its first box's place
+        } else {
+            for (size_t i : indices) placed.emplace_back(i, *boxes[i]);
+        }
+    }
+    std::sort(placed.begin(), placed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+
+    std::vector<Box> result;
+    result.reserve(placed.size());
+    for (auto& [_, box] : placed) result.push_back(std::move(box));
+    return result;
+}
+
 void applyCensorBoxes(cv::Mat &image, std::vector<Box> &boxes, const CensorConfig &config)
 {
-    // sort the boxes on their priority
-    std::sort(boxes.begin(), boxes.end(), [](const Box& a, const Box& b) {
+    // sort the boxes on their priority; stable, so boxes with the same priority keep their order
+    std::stable_sort(boxes.begin(), boxes.end(), [](const Box& a, const Box& b) {
         return a.censor_priority < b.censor_priority;
     });
 
@@ -37,9 +68,9 @@ void applyCensorBoxes(cv::Mat &image, std::vector<Box> &boxes, const CensorConfi
         applyInverseCensorImage(image, inverse_boxes, config);
     }
 
-    // Second, apply normal censor
-    for (const Box* b : normal_boxes) {
-        drawCensorBox(image, *b);
+    // Second, apply normal censor; overlapping areas of the same style as one area
+    for (const Box& b : mergeOverlappingAreas(normal_boxes, config)) {
+        drawCensorBox(image, b);
     }
 
     // Borders, merged where they overlap. Only merging needs copies.
