@@ -1,6 +1,7 @@
 #include "draw.h"
 
 #include "ai_remove.h"
+#include "custom_style.h"
 
 /**
  * Create a mask where the area inside points is marked
@@ -164,6 +165,9 @@ void drawCensorBox(cv::Mat &image, const Box &box) {
     }
     else if (std::holds_alternative<CsDebug>(box.censor_style)) {
         drawDebug(image, box);
+    }
+    else if (std::holds_alternative<CsCustom>(box.censor_style)) {
+        customCensorArea(image, box, std::get<CsCustom>(box.censor_style));
     }
 
 

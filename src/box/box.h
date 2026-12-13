@@ -9,7 +9,7 @@
 struct Box {
     double start;
     double end;
-    std::variant<CsBlur, CsPixel, CsBar, CsAIRemove, CsDebug> censor_style;
+    CensorStyle censor_style;
     std::string label;
     std::string overlay;
     std::optional<std::variant<OvText, OvSticker>> overlay_config;
@@ -26,7 +26,7 @@ struct Box {
 Box createBox(
     double start,
     double end,
-    const std::variant<CsBlur, CsPixel, CsBar, CsAIRemove, CsDebug>& censor_style,
+    const CensorStyle& censor_style,
     const std::string &label,
     const std::string &overlay,
     const std::optional<std::variant<OvText, OvSticker>> &overlay_config,

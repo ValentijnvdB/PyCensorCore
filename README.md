@@ -128,7 +128,7 @@ Unknown or misspelled keys and labels print a warning with a suggestion.
 | `features_to_censor` | required | labels to censor |
 | `default_censor_config` | required | censor box (below) used for every label |
 | `feature_overrides` | | per-label censor box keys that replace the defaults |
-| `inverse_censor_style` | blur 31 | style for the area *outside* `inverse` boxes (`blur`, `pixel` or `bar`) |
+| `inverse_censor_style` | blur 31 | style for the area *outside* `inverse` boxes (`blur`, `pixel`, `bar`, or `custom` with `cs_inverse`) |
 | `force_inverse_censor` | `false` | apply the inverse style even when no box is `inverse` |
 | `merge_overlapping_borders` | `false` | draw one border around overlapping shapes |
 | `enable_overlays` | `true` | draw text/sticker overlays |
@@ -161,6 +161,25 @@ target is not censored itself.
 | `bar` | `color` `[r, g, b]` or `[r, g, b, a]` |
 | `debug` | `color`; draws the bounding rectangle with label and score |
 | `ai_remove` | `comfy_host`, `comfy_port`, `comfy_workflow` (inpainting through ComfyUI) |
+| `custom` | `name`, `plugin_path` (a compiled plugin, see below), and the plugin's own options. Also written `type: "custom, <name>"` |
+
+**Custom styles (plugins)**
+
+A custom style is a shared library with the plain-C interface of
+[`censor_style_plugin.h`](censor_core/include/censor_style_plugin.h) (shipped in the package:
+`censor_core.plugin_include_dir()`). It defines `cs_censor` and optionally `cs_validate`, `cs_inverse` and
+`cs_priority`. `cs_censor` gets a copy of the area's bounding rectangle and a mask of its outline, and only the
+masked pixels are copied back. Options (the other keys) are read with `cs_option`, `cs_option_int`,
+`cs_option_double` and `cs_option_bool`. Build one with:
+
+```bash
+c++ -std=c++17 -O2 -shared -fPIC -I"$(python -c 'import censor_core; print(censor_core.plugin_include_dir())')" \
+    style.cpp -o style.so
+```
+
+A plugin that can't be loaded, or options that `cs_validate` rejects, make the config invalid; a non-zero return
+from `cs_censor` fails the job. Plugins are loaded once per path and never unloaded (load a changed plugin from a
+new path). A plugin runs inside the process with its permissions: only load plugins you trust. Linux and macOS only.
 
 ## Results
 

@@ -23,7 +23,7 @@ std::vector<cv::Point> createEllipse(const double centerX, const double centerY,
 Box createBox(
     const double start,
     const double end,
-    const std::variant<CsBlur, CsPixel, CsBar, CsAIRemove, CsDebug>& censor_style,
+    const CensorStyle& censor_style,
     const std::string &label,
     const std::string &overlay,
     const std::optional<std::variant<OvText, OvSticker>> &overlay_config,

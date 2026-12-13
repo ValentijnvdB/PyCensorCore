@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -32,7 +33,18 @@ struct CsAIRemove {
     std::string comfy_workflow;
 };
 
-using CensorStyle = std::variant<CsBlur, CsPixel, CsBar, CsAIRemove, CsDebug>;
+struct CustomStylePlugin;
+struct CustomStyleOptions;
+/// A custom style: a plugin (shared library) built from the user's style.cpp, see censor_style_plugin.h.
+struct CsCustom {
+    std::string                                name;
+    std::shared_ptr<const CustomStylePlugin>   plugin;
+    std::shared_ptr<const CustomStyleOptions>  options;   // the censor_style keys other than type, name, plugin_path
+    int                                        priority;
+};
+
+using CensorStyle = std::variant<CsBlur, CsPixel, CsBar, CsAIRemove, CsDebug, CsCustom>;
+using InverseCensorStyle = std::variant<CsBlur, CsPixel, CsBar, CsCustom>;
 
 // -------------------------------- Overlays --------------------------------
 struct OvText {
@@ -78,7 +90,7 @@ struct CensorConfig {
     bool                                     merge_overlapping_borders;
     bool                                     enable_overlays;
     bool                                     force_inverse_censor;
-    std::variant<CsBlur, CsPixel, CsBar>     inverse_censor_style;
+    InverseCensorStyle                       inverse_censor_style;
     bool                                     enable_watermark;
     std::filesystem::path                    stickers_dir;          // root folder for sticker overlays
     std::map<std::string, float>             clip_min_probability;  // clip_to target -> score threshold

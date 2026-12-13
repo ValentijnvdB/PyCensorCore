@@ -3,6 +3,8 @@
 #include <stdexcept>
 #include <opencv2/imgproc.hpp>
 
+#include "custom_style.h"
+
 
 // -------------------------------- Helpers --------------------------------
 
@@ -102,6 +104,8 @@ void applyInverseCensorImage(cv::Mat& image, const std::vector<const Box*>& boxe
             applyInverseBlur(image, style.strength);
         } else if constexpr (std::is_same_v<T, CsPixel>) {
             applyInversePixelate(image, style.factor);
+        } else if constexpr (std::is_same_v<T, CsCustom>) {
+            customInverseCensor(image, style);
         } else {
             throw std::runtime_error(
                 "Unknown inverse_censor_style in inverseCensorImage. "

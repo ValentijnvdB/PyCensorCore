@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.3.0
+
+- Custom censor styles: `censor_style: {type: custom, name: <name>, plugin_path: <file>, ...options}`
+  (or `type: "custom, <name>"`) censors with a plugin, a shared library with the plain-C interface of
+  `censor_style_plugin.h` (`cs_censor`, optional `cs_validate`, `cs_inverse`, `cs_priority`). The other keys
+  are the plugin's options. A custom style can also be the `inverse_censor_style` when it has `cs_inverse`.
+  A missing or unusable plugin, or options it rejects, make the config invalid; a failing `cs_censor` fails
+  the job. Plugins are loaded once per path and never unloaded. Linux and macOS only.
+- `custom_styles_dir` is a known top-level key (the folder an application builds custom styles from; censor_core
+  itself only uses `plugin_path`), so it no longer warns.
+- `censor_core.plugin_include_dir()` (the folder with `censor_style_plugin.h`, shipped in the wheel) and
+  `censor_core.plugin_abi_version()`.
+
 ## 2.2.1
 
 - The `Frames done: n/total` log line of video detection counts against the frames it detects

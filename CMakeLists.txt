@@ -174,6 +174,8 @@ add_library(lib_censor_core SHARED
         src/draw/ai_remove.h
         src/draw/watermark.cpp
         src/draw/watermark.h
+        src/draw/custom_style.cpp
+        src/draw/custom_style.h
 
         # detection
         src/detection/model_graph.h
@@ -218,6 +220,7 @@ add_library(lib_censor_core SHARED
 
 target_include_directories(lib_censor_core PRIVATE
         ${ORT_INCLUDE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/censor_core/include   # censor_style_plugin.h (also shipped in the wheel)
 )
 
 target_link_libraries(lib_censor_core
@@ -232,6 +235,7 @@ target_link_libraries(lib_censor_core
         ${ORT_SHARED_LIB}
         yaml-cpp::yaml-cpp
         Clipper2::Clipper2
+        ${CMAKE_DL_LIBS}                                   # dlopen for custom style plugins
 )
 
 if(ENABLE_CUDA)

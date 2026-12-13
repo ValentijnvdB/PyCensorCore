@@ -7,6 +7,8 @@
 #include <string>
 
 #include "config_utils.h"
+#include "../draw/custom_style.h"
+#include <regex>
 
 using json = nlohmann::json;
 
@@ -25,6 +27,7 @@ static const std::vector<std::string> ROOT_KEYS = {
     "features_to_censor", "default_censor_config", "feature_overrides",
     "merge_overlapping_borders", "enable_overlays",
     "force_inverse_censor", "inverse_censor_style", "enable_watermark", "stickers_dir",
+    "custom_styles_dir",  // the application's folder of custom style sources; censor_core loads plugin_path
 };
 static const std::map<std::string, std::string> REMOVED_ROOT_KEYS = {
     {"body_conf_threshold", "set min_probability on the segmentation label (e.g. feature_overrides.BODY)."},
@@ -43,7 +46,7 @@ static const std::map<std::string, std::string> REMOVED_BOX_KEYS = {
 
 static cv::Scalar             parseColor(const json& j);
 static Shape                  parseShape(const std::string &s);
-static CensorStyle            parseCensorStyle(const json& j, const std::string& where);
+static CensorStyle            parseCensorStyle(const json& j, const std::string& where, bool inverse = false);
 static std::optional<Overlay> parseOverlay(const json& j, const std::string& where);
 static std::optional<Border>  parseBorder(const json& j, const std::string& where);
 static CensorBox              parseCensorBox(const json& j, const std::string& where);
@@ -76,7 +79,49 @@ static Shape parseShape(const std::string &s) {
     return DEFAULT;
 }
 
-static CensorStyle parseCensorStyle(const json& j, const std::string& where) {
+static const std::regex CUSTOM_TYPE_RE(R"(^\s*custom\s*(,|$))");
+static const std::regex CUSTOM_SHORTHAND_RE(R"(^\s*custom\s*,\s*(.*?)\s*$)");
+
+/// type: custom with name: <name>, or the shorthand type: "custom, <name>". plugin_path is the compiled plugin,
+/// set by the application (CensorTool builds it from the style's style.cpp).
+static CsCustom parseCustomStyle(const json& j, const std::string& type, const std::string& where, bool inverse) {
+    std::string name;
+    std::smatch match;
+    const bool shorthand = std::regex_match(type, match, CUSTOM_SHORTHAND_RE);
+    if (shorthand)
+        name = match[1].str();
+    if (j.contains("name")) {
+        const auto given = j["name"].is_string() ? j["name"].get<std::string>() : j["name"].dump();
+        if (shorthand && given != name)
+            throw std::runtime_error(where + ": type '" + type + "' and name '" + given + "' name different custom styles.");
+        name = given;
+    }
+    if (name.empty())
+        throw std::runtime_error(where + ": a custom censor_style needs a name: type: custom with name: <folder>, "
+                                 "or type: 'custom, <folder>'.");
+    if (!j.contains("plugin_path") || !j["plugin_path"].is_string())
+        throw std::runtime_error(where + ": custom style '" + name + "' has no plugin_path (the compiled style). "
+                                 "CensorTool sets it when it builds the style's style.cpp.");
+
+    json options = json::object();
+    for (const auto& [key, value] : j.items())
+        if (key != "type" && key != "name" && key != "plugin_path")
+            options[key] = value;
+
+    try {
+        const auto plugin = loadCustomStylePlugin(j["plugin_path"].get<std::string>(), name);
+        CsCustom style{name, plugin, std::make_shared<const CustomStyleOptions>(options), plugin->priority};
+        if (inverse && plugin->inverse == nullptr)
+            throw std::runtime_error("custom style '" + name + "' can't be used as inverse_censor_style: it has no "
+                                     "cs_inverse function.");
+        validateCustomStyle(style);
+        return style;
+    } catch (const std::runtime_error& e) {
+        throw std::runtime_error(where + ": " + e.what());
+    }
+}
+
+static CensorStyle parseCensorStyle(const json& j, const std::string& where, bool inverse) {
     if (!j.contains("type")) {
         logWarning("Missing censor_style type, defaulting to blur(" + std::to_string(DEFAULT_BLUR_STRENGTH) + ").");
         return CsBlur{DEFAULT_BLUR_STRENGTH};
@@ -111,6 +156,9 @@ static CensorStyle parseCensorStyle(const json& j, const std::string& where) {
 
     if (type == "debug")
         return CsDebug{ parseColor(j.value("color", json::array())) };
+
+    if (std::regex_search(type, CUSTOM_TYPE_RE))
+        return parseCustomStyle(j, type, here, inverse);
 
     logWarning("Unknown censor_style type '" + type + "', defaulting to blur(" + std::to_string(DEFAULT_BLUR_STRENGTH) + ").");
     return CsBlur{DEFAULT_BLUR_STRENGTH};
@@ -238,13 +286,14 @@ CensorConfig censorConfigFromJson(const json& root) {
             featuresToCensor[name] = defaultBox;
     }
 
-    std::variant<CsBlur, CsPixel, CsBar> inverseCensorStyle = CsBlur{DEFAULT_BLUR_STRENGTH};
+    InverseCensorStyle inverseCensorStyle = CsBlur{DEFAULT_BLUR_STRENGTH};
     if (root.contains("inverse_censor_style")) {
-        CensorStyle parsed = parseCensorStyle(root["inverse_censor_style"], "inverse_censor_style");
-        if      (std::holds_alternative<CsBlur> (parsed)) inverseCensorStyle = std::get<CsBlur> (parsed);
-        else if (std::holds_alternative<CsPixel>(parsed)) inverseCensorStyle = std::get<CsPixel>(parsed);
-        else if (std::holds_alternative<CsBar>  (parsed)) inverseCensorStyle = std::get<CsBar>  (parsed);
-        else logWarning("inverse_censor_style must be blur, pixel, or bar. Defaulting to blur(" + std::to_string(DEFAULT_BLUR_STRENGTH) + ").");
+        CensorStyle parsed = parseCensorStyle(root["inverse_censor_style"], "inverse_censor_style", true);
+        if      (std::holds_alternative<CsBlur>  (parsed)) inverseCensorStyle = std::get<CsBlur>  (parsed);
+        else if (std::holds_alternative<CsPixel> (parsed)) inverseCensorStyle = std::get<CsPixel> (parsed);
+        else if (std::holds_alternative<CsBar>   (parsed)) inverseCensorStyle = std::get<CsBar>   (parsed);
+        else if (std::holds_alternative<CsCustom>(parsed)) inverseCensorStyle = std::get<CsCustom>(parsed);
+        else logWarning("inverse_censor_style must be blur, pixel, bar or custom. Defaulting to blur(" + std::to_string(DEFAULT_BLUR_STRENGTH) + ").");
     } else {
         logWarning("Missing key 'inverse_censor_style', defaulting to blur(" + std::to_string(DEFAULT_BLUR_STRENGTH) + ").");
     }
@@ -285,5 +334,6 @@ int getCensorStylePriority(const CensorStyle style) {
     if (std::holds_alternative<CsBlur>   (style)) return 5;
     if (std::holds_alternative<CsPixel>  (style)) return 10;
     if (std::holds_alternative<CsBar>    (style)) return 20;
+    if (std::holds_alternative<CsCustom> (style)) return std::get<CsCustom>(style).priority;
     return 100;
 }
